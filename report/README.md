@@ -40,6 +40,7 @@ Nothing: both curves are plotted exactly as they are in the files, with VOUT in 
 - **Simulated:** t = 0 is the `sim_edges` time of the same edge.
 - **What's plotted:** the measured trace is the bench's averaged `vout_v`, not its smoothed column.
 - **Which capture:** each panel uses the finest measured capture that covers its whole span. line-tran saves a fast capture (`waveform_<edge>.csv`, about 0.8 ms) and a long one (`waveform_long_<edge>.csv`, about 20 ms). A span that no capture covers is refused rather than drawn short.
+- **`sim_axis = "own"`** (optional): the sim goes on a right-hand axis with the same V/div, offset by the difference between the two pre-edge levels. Both axes show real values, and the offset is printed on every panel. Use it when a DC offset between sim and measurement hides a small response (`line_tran_own_axis`, next to `line_tran`).
 - **Where Spectre saved few points** (flat VOUT): the line runs to the panel edge from the nearest real sample beyond it, which is Spectre's own linear interpolation; no point is added.
 
 ## What it refuses

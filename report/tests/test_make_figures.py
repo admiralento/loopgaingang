@@ -531,3 +531,37 @@ def test_line_tran_edges_swapped_are_refused():
     swapped = s.model_copy(update={"sim_edges": (s.sim_edges[1], s.sim_edges[0])})
     with pytest.raises(mf.ReportInputError, match="swapped"):
         mf.check_pair(swapped, sim, run)
+
+
+def test_sim_on_its_own_axis_keeps_both_absolute_at_the_same_v_per_div(tmp_path):
+    s = tspec(tmp_path, sim_axis="own")
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    pairs = [
+        (ax, ax.get_shared_x_axes().get_siblings(ax))
+        for ax in fig.axes
+        if ax.get_ylabel().endswith("measured (V)")
+    ]
+    assert len(pairs) == 2  # one per edge (no zoom: side by side)
+    for ax, siblings in pairs:
+        (twin,) = [a for a in siblings if a is not ax]
+        lo, hi = ax.get_ylim()
+        tlo, thi = twin.get_ylim()
+        assert thi - tlo == pytest.approx(hi - lo)  # the same V/div
+        (meas,) = ax.get_lines()[1:]  # [0] is the t = 0 marker
+        (sim_line,) = twin.get_lines()
+        assert sim_line.get_label() == "Simulation, right axis"
+        d = tlo - lo
+        t = sim_line.get_xdata()
+        before_sim = sim_line.get_ydata()[t <= 0][-1]
+        before_meas = np.mean(meas.get_ydata()[meas.get_xdata() < 0])
+        assert d == pytest.approx(before_sim - before_meas)  # offset = the pre-edge difference
+        assert any(f"{abs(d) * 1e3:.1f} mV" in txt.get_text() for txt in ax.texts)  # and it is printed
+        assert set(np.round(sim_line.get_ydata(), 9)) <= set(np.round(sim.y, 9))  # the CSV's own values
+
+
+def test_sim_axis_on_a_dc_figure_is_refused(tmp_path):
+    p = tmp_path / "figures.toml"
+    p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_axis="own"\n')
+    with pytest.raises(mf.ReportInputError, match="transient figures only"):
+        mf.load_manifest(p)

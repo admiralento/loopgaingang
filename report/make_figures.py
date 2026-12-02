@@ -143,6 +143,12 @@ class FigureSpec(BaseModel):
     zoom_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
         None, description="transients: a second column over this span (µs); one pair, or one per edge"
     )
+    sim_axis: Literal["shared", "own"] = Field(
+        "shared",
+        description="transients: 'own' puts the sim on a right-hand axis with the same V/div, offset by "
+        "the difference in pre-edge levels (printed on each panel), so a small response shows "
+        "despite a DC offset. Both axes stay absolute",
+    )
 
     def spans(self, edge: str) -> list[Span]:
         """The time spans (µs) of this edge's panels: the window, then the zoom if there is one."""
@@ -164,6 +170,8 @@ class FigureSpec(BaseModel):
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
         transient = self.kind in TRANSIENT_KINDS
         given = [k for k in ("sim_edges", "window_us", "zoom_us") if getattr(self, k) is not None]
+        if self.sim_axis != "shared":
+            given.append("sim_axis")
         if not transient:
             if given:
                 raise ValueError(f"{', '.join(given)}: for transient figures only")
@@ -533,8 +541,18 @@ def _time_unit(span_us: Span) -> tuple[str, float]:
     return ("ms", 1e-3) if span_us[1] - span_us[0] > 2000 else ("µs", 1.0)
 
 
+def _sim_line_label(spec: FigureSpec) -> str:
+    return f"{spec.sim_label}, right axis" if spec.sim_axis == "own" else spec.sim_label
+
+
 def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str, span_us: Span) -> None:
-    """One edge over span_us: the sim as a line, the measured averaged VOUT as a thinner line."""
+    """One edge over span_us: the sim as a line, the measured averaged VOUT as a thinner line.
+
+    sim_axis "own": the sim goes on a right-hand axis. Both axes span the same voltage (same V/div),
+    the right one offset by d = sim VOUT just before the edge minus the measured mean before it, so
+    the two pre-edge levels sit at the same height. The values on both axes are the real ones and d
+    is printed in the panel.
+    """
     unit, k = _time_unit(span_us)
     st, sv = sim_edge(spec, sim, edge)
     mt, mv = capture_for(spec, run, edge, span_us)
@@ -546,12 +564,69 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
     s_sel = _with_neighbours(st, *span_us)
     ax.axvline(0, color=INK_2, lw=0.6, ls=(0, (2, 2)), zorder=1)
     ax.plot(mt[m_sel] * k, mv[m_sel], color=MEASURED_COLOR, lw=0.9, label=spec.measured_label, zorder=2)
-    ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
     ax.set_xlim(span_us[0] * k, span_us[1] * k)
     ax.set_xlabel(f"{X_LABELS[spec.kind]} ({unit})")
-    ax.set_ylabel(VOUT_LABEL)
     for axis in (ax.xaxis, ax.yaxis):
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+    if spec.sim_axis == "shared":
+        ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
+        ax.set_ylabel(VOUT_LABEL)
+        return
+    before = mt[m_sel] < 0
+    d = float(sv[st <= 0][-1] - (np.mean(mv[m_sel][before]) if before.any() else mv[m_sel][0]))
+    shown_m, shown_s = mv[m_sel], sv[s_in] - d  # the sim's samples in the span, in the left axis's terms
+    lo, hi = min(shown_m.min(), shown_s.min()), max(shown_m.max(), shown_s.max())
+    pad = 0.08 * (hi - lo or 1e-3)
+    twin = ax.twinx()
+    twin.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=_sim_line_label(spec), zorder=3)
+    ax.set_ylim(lo - pad, hi + pad)
+    twin.set_ylim(lo - pad + d, hi + pad + d)  # the same span: the same V/div on both sides
+    twin.grid(False)
+    twin.spines["right"].set_visible(True)
+    twin.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+    ax.set_ylabel(r"$V_{OUT}$, measured (V)", color=MEASURED_COLOR)
+    twin.set_ylabel(r"$V_{OUT}$, simulation (V)", color=SIM_COLOR)
+    ax.tick_params(axis="y", labelcolor=MEASURED_COLOR)
+    twin.tick_params(axis="y", labelcolor=SIM_COLOR)
+    # In whichever corner the two curves leave emptiest (both in axes fractions, the sim via the
+    # left axis's terms, which is where it is drawn).
+    xs = np.r_[mt[m_sel], st[s_in]] * k
+    ys = np.r_[shown_m, shown_s]
+    fx = (xs - span_us[0] * k) / ((span_us[1] - span_us[0]) * k)
+    fy = (ys - (lo - pad)) / ((hi - lo) + 2 * pad)
+    corners = [
+        (0.98, 0.04, "right", "bottom"),
+        (0.02, 0.96, "left", "top"),
+        (0.98, 0.96, "right", "top"),
+        (0.02, 0.04, "left", "bottom"),
+    ]
+
+    def crowd(c) -> int:
+        x0, y0 = (c[0] - 0.4, c[1]) if c[2] == "right" else (c[0], c[1])
+        y0 = y0 if c[3] == "bottom" else y0 - 0.14
+        return int(np.sum((fx >= x0) & (fx <= x0 + 0.4) & (fy >= y0) & (fy <= y0 + 0.14)))
+
+    x, y, ha, va = min(corners, key=crowd)
+    ax.text(
+        x,
+        y,
+        f"right axis {'+' if d >= 0 else chr(0x2212)}{abs(d) * 1e3:.1f} mV",
+        transform=ax.transAxes,
+        ha=ha,
+        va=va,
+        fontsize=7.5,
+        color=INK_2,
+    )
+
+
+def _legend(fig, spec: FigureSpec) -> None:
+    """One legend under the figure: simulation, then measured (as on the DC figures)."""
+    want = [_sim_line_label(spec), spec.measured_label]
+    found: dict[str, object] = {}
+    for ax in fig.axes:
+        for line in ax.get_lines():
+            found.setdefault(line.get_label(), line)
+    fig.legend([found[w] for w in want], want, loc="outside lower center", ncols=2)
 
 
 def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
@@ -564,11 +639,7 @@ def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
         for i, (ax, edge) in enumerate(zip(row, EDGES, strict=True)):
             _draw_edge(ax, spec, sim, run, edge, spec.spans(edge)[0])
             ax.set_title(f"({'ab'[i]}) {_edge_title(spec.kind, run, edge)}", fontweight="normal")
-        handles, labels = row[0].get_legend_handles_labels()
-        order = [labels.index(spec.sim_label), labels.index(spec.measured_label)]
-        fig.legend(
-            [handles[i] for i in order], [labels[i] for i in order], loc="outside lower center", ncols=2
-        )
+        _legend(fig, spec)
         return fig, list(row)
     fig, axes = plt.subplots(
         len(EDGES),
@@ -591,9 +662,7 @@ def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     if all(spec.spans(e) == spec.spans(EDGES[0]) for e in EDGES):
         for ax in axes[:-1].flat:
             ax.set_xlabel("")
-    handles, labels = axes[0][0].get_legend_handles_labels()
-    order = [labels.index(spec.sim_label), labels.index(spec.measured_label)]  # same order as the DC figures
-    fig.legend([handles[i] for i in order], [labels[i] for i in order], loc="outside lower center", ncols=2)
+    _legend(fig, spec)
     return fig, axes[0]
 
 

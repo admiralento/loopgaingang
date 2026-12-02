@@ -20,6 +20,8 @@
 #   window_us       transients: [before, after] µs around each edge (negative, positive), or
 #                   { rising = [...], falling = [...] } for one per edge
 #   zoom_us         transients: a second column, the same way
+#   sim_axis        transients: "shared" (default) or "own": the sim on a right-hand axis at the same
+#                   V/div, offset by the pre-edge difference (printed on each panel); both absolute
 
 [[figure]]
 name = "load_reg"
@@ -87,3 +89,18 @@ measured_label = "Measured (JAFWAK, 16 averages)"
 sim_edges = [0.202, 0.2070065]   # each edge's start: the fall begins after the 6.5 µs rise and the 5 ms width
 window_us = [-1000, 5000]        # to the sim's next edge, 5 ms later (the measured long capture)
 # no zoom: the kick is under 1 mV against a 14 mV sim-to-measured offset, so a shared axis hides it
+
+[[figure]]
+# The same pair as line_tran, with the sim on its own axis so the < 1 mV kick shows next to the
+# 14 mV DC offset. An alternative to line_tran, not a replacement.
+name = "line_tran_own_axis"
+kind = "line-tran"
+title = "Line transient"
+sim = "../sim_results/line_tran.csv"
+measured = "../char_results/20261119-183852_JAFWAK_line-tran"
+sim_label = "Simulation (tt, 27 °C)"
+measured_label = "Measured (JAFWAK, 16 averages)"
+sim_edges = [0.202, 0.2070065]
+window_us = [-1000, 5000]
+zoom_us = [-20, 100]
+sim_axis = "own"
