@@ -8,6 +8,7 @@ report/
 ├── figures.toml      which sim CSV goes with which measured run, one [[figure]] each
 ├── figures/          the output, committed: <name>.pdf (vector, for the report) and <name>.png (300 dpi)
 ├── tests/            tests for make_figures.py (run in the gate, `uv run poe verify`)
+├── cadence/          export_sims.ocn: writes those CSVs from maestro results (runs in Cadence, on the server)
 └── ruff.toml         the same lint / format rules as ldo_bench
 ```
 
