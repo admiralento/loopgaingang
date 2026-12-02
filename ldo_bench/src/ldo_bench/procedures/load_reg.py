@@ -269,7 +269,7 @@ def _plot_invalid(res: LoadRegResult, dut: str):
 
 
 def plot(res: LoadRegResult, dut: str):
-    """VOUT change (mV, from VOUT at the lightest load) against load current, with the fit line.
+    """VOUT (V, absolute) against load current, with the fit line.
 
     Invalid runs: _plot_invalid.
     """
@@ -277,16 +277,16 @@ def plot(res: LoadRegResult, dut: str):
         return _plot_invalid(res, dut)
     r = res.reg
     i_ma = np.array([row["i_est_a"] for row in res.rows]) * 1e3
-    dv_mv = (np.array([row["vout_v"] for row in res.rows]) - r.v_at_i_min) * 1e3
+    vout = np.array([row["vout_v"] for row in res.rows])
     order = np.argsort(i_ma)
 
     fig, ax = plotting.figure()
     xs = np.array([i_ma.min(), i_ma.max()])
-    fit_mv = (r.slope * xs * 1e-3 + r.intercept - r.v_at_i_min) * 1e3  # xs in mA, slope in V/A
-    ax.plot(xs, fit_mv, color=plotting.INK_2, lw=1.2, ls=(0, (4, 3)), label="Linear fit", zorder=2)
+    fit_v = r.slope * xs * 1e-3 + r.intercept  # xs in mA, slope in V/A
+    ax.plot(xs, fit_v, color=plotting.INK_2, lw=1.2, ls=(0, (4, 3)), label="Linear fit", zorder=2)
     ax.plot(
         i_ma[order],
-        dv_mv[order],
+        vout[order],
         color=plotting.SERIES[0],
         marker="o",
         ms=4,
@@ -296,7 +296,7 @@ def plot(res: LoadRegResult, dut: str):
         zorder=3,
     )
     ax.set_xlabel("Load current (mA)")
-    ax.set_ylabel(f"VOUT change from {r.v_at_i_min:.4f} V (mV)")
+    ax.set_ylabel("VOUT (V)")
     ax.set_title(f"Load regulation: {dut}", pad=20)
     plotting.subtitle(
         ax,

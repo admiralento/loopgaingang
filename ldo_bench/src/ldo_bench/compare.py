@@ -221,46 +221,43 @@ def _col(rows: list[dict[str, str]], name: str) -> np.ndarray:
     return np.array([float(r[name]) if r.get(name) not in (None, "") else np.nan for r in rows])
 
 
-def _dc(ax, run: Run, color: str, x: str, x_scale: float, ref: str, unit: str) -> None:
-    """ΔVOUT (mV) against x, from the point given by ref ('min' / 'max' x)."""
+def _dc(ax, run: Run, color: str, x: str, x_scale: float) -> None:
+    """VOUT (V, absolute) against x (the data.csv column `x`, times x_scale)."""
     rows = run.csv("data.csv")
     if not rows:
         return
     xs, v = _col(rows, x) * x_scale, _col(rows, "vout_v")
     order = np.argsort(xs)
     xs, v = xs[order], v[order]
-    v0 = v[0] if ref == "min" else v[-1]
     ax.plot(
         xs,
-        (v - v0) * 1e3,
+        v,
         color=color,
         marker="o",
         ms=4,
         mec=plotting.SURFACE,
         mew=1,
-        label=f"{run.label}: {v0:.4f} V at {xs[0] if ref == 'min' else xs[-1]:.3g} {unit}",
+        label=run.label,
     )
 
 
 def _transient(axes, run: Run, color: str) -> None:
-    """VOUT minus its pre-step level (mV) against time (µs), one axes per edge."""
+    """Smoothed VOUT (V, absolute) against time (µs), one axes per edge."""
     for ax, edge in zip(axes, ("rising", "falling"), strict=False):
         rows = run.csv(f"waveform_{edge}.csv")
         if not rows:
             continue
         t, v = _col(rows, "t_s") * 1e6, _col(rows, "vout_smoothed_v")
-        base = np.nanmean(v[t < 0]) if np.any(t < 0) else v[0]
-        ax.plot(t, (v - base) * 1e3, color=color, lw=1.2, label=f"{run.label} ({base:.4f} V before)")
+        ax.plot(t, v, color=color, lw=1.2, label=run.label)
         ax.set_title(f"{edge} edge", fontsize=9)
 
 
 def plot(res: CompareResult, dut: str):
     """Both runs overlaid, in the test's natural axes.
 
-    load-reg / line-reg: VOUT change (mV) from the lightest load / highest VIN, so the reference's DC
-    offset doesn't hide the regulation (the absolute levels are in the legend and the table).
-    load-tran / line-tran: each edge's smoothed VOUT minus its pre-step level. psrr: PSRR (dB) vs
-    frequency. iq: current vs VIN, enabled and disabled.
+    load-reg / line-reg: VOUT (V, absolute) against load / VIN; the two references' DC difference
+    shows as the gap between the curves (and is in the table). load-tran / line-tran: each edge's
+    smoothed VOUT (V). psrr: PSRR (dB) vs frequency. iq: current vs VIN, enabled and disabled.
     """
     t = res.test
     colors = (plotting.SERIES[0], plotting.SERIES[1])
@@ -271,9 +268,9 @@ def plot(res: CompareResult, dut: str):
         axes = [ax]
     for run, c in zip((res.a, res.b), colors, strict=True):
         if t == "load-reg":
-            _dc(axes[0], run, c, "i_est_a", 1e3, "min", "mA")
+            _dc(axes[0], run, c, "i_est_a", 1e3)
         elif t == "line-reg":
-            _dc(axes[0], run, c, "vin_v", 1.0, "max", "V")
+            _dc(axes[0], run, c, "vin_v", 1.0)
         elif t == "psrr":
             rows = run.csv("data.csv")
             if rows:
@@ -306,12 +303,12 @@ def plot(res: CompareResult, dut: str):
         else:
             _transient(axes, run, c)
     labels = {
-        "load-reg": ("Load current (mA)", "VOUT change from no load (mV)"),
-        "line-reg": ("VIN (V)", "VOUT change from the highest VIN (mV)"),
+        "load-reg": ("Load current (mA)", "VOUT (V)"),
+        "line-reg": ("VIN (V)", "VOUT (V)"),
         "psrr": ("Frequency (Hz)", "PSRR (dB)"),
         "iq": ("VIN (V)", "Supply current (µA)"),
-        "load-tran": ("Time from the step (µs)", "VOUT change (mV)"),
-        "line-tran": ("Time from the step (µs)", "VOUT change (mV)"),
+        "load-tran": ("Time from the step (µs)", "VOUT (V)"),
+        "line-tran": ("Time from the step (µs)", "VOUT (V)"),
     }[t]
     for ax in axes:
         ax.set_xlabel(labels[0])

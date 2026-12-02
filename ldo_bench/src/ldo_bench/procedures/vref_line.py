@@ -274,7 +274,7 @@ def plot(res: VrefLineResult, dut: str):
             color=plotting.INK_2,
         )
     top.set_xlabel("VIN (V)")
-    top.set_ylabel("V")
+    top.set_ylabel("Voltage (V)")
     top.set_title(f"VREF vs VIN: {dut}", pad=20)
     plotting.subtitle(top, f"line sensitivity {r.slope * 1e3:.3f} mV/V  ·  shaded = fit range")
     top.legend(loc="lower right")
@@ -282,15 +282,15 @@ def plot(res: VrefLineResult, dut: str):
     xs = np.array([r.fit_vin_min, r.fit_vin_max])
     bot.plot(
         xs,
-        (r.slope * xs + r.intercept - r.v_ref) * 1e3,
+        r.slope * xs + r.intercept,
         color=plotting.INK_2,
         lw=1.2,
         ls=(0, (4, 3)),
         label="Linear fit",
     )
-    bot.plot(x[m], (y[m] - r.v_ref) * 1e3, color=plotting.SERIES[0], **marker, label="Measured")
+    bot.plot(x[m], y[m], color=plotting.SERIES[0], **marker, label="Measured")
     bot.set_xlabel("VIN (V)")
-    bot.set_ylabel(f"VREF minus {r.v_ref:.4f} V (mV)")
+    bot.set_ylabel("VREF (V)")
     bot.set_title("With headroom (fit range)", fontsize=9.5, pad=6)
     bot.legend(loc="best")
     return fig

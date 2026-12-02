@@ -46,7 +46,7 @@ ldo_bench/
 │   ├── analysis.py         pure numpy: fits, settling (WaveForms port), Schmitt thresholds, step metrics, sine fit
 │   ├── results.py          run folders and the latest.png copies
 │   ├── compare.py          `ldo-bench compare`: two saved runs side by side (BGR vs external reference)
-│   ├── plotting.py         shared matplotlib style, SETUP PROBLEM box, SIMULATED banner
+│   ├── plotting.py         shared matplotlib style (voltages in absolute V, no axis offset), SETUP PROBLEM box, SIMULATED banner
 │   ├── instruments/
 │   │   ├── base.py         Protocols every driver implements (PowerSupply, SupplyOutput, Oscilloscope, DigitalOut, Wavegen, Voltmeter)
 │   │   ├── transports.py   VISA, Prologix and RS-232 links behind one write/query interface

@@ -51,6 +51,9 @@ STYLE = {
     "legend.fontsize": 8,
     "legend.labelcolor": INK_2,
     "lines.linewidth": 2,
+    # Voltages read straight off the axis (1.1950, 1.1960), never "+1.19" in the corner with
+    # ticks as small differences from it: an absolute VOUT must be readable without arithmetic.
+    "axes.formatter.useoffset": False,
     "font.family": "sans-serif",
 }
 
