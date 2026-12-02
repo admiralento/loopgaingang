@@ -2,15 +2,22 @@
 # Paths are relative to this file. Draw them with `uv run poe report-figures` (from ldo_bench/).
 #
 #   name            output file name: figures/<name>.pdf and .png
-#   kind            "load-reg" or "line-reg" (the ldo-bench test the measured run is)
+#   kind            "load-reg", "line-reg", "load-tran" or "enable-startup" (the ldo-bench test the
+#                   measured run is)
 #   title           heading on the figure ("" for none); the test condition is added from the run
 #   sim             Cadence CSV export (two columns, "<signal> (...) X" and "... Y")
 #   measured        a valid ldo-bench run folder (not _SIM, not _INVALID)
 #   sim_label       legend entry for the simulation (default "Simulation")
 #   measured_label  legend entry for the measurement (default "Measured")
 #   zoom_vin        line-reg only: [low, high] V, a second panel over that VIN range
-#   vout_range      [low, high] V for the main panel's VOUT axis (same on related figures);
-#                   refused if it would cut off any data
+#   vout_range      DC only: [low, high] V for the main panel's VOUT axis (same on related
+#                   figures); refused if it would cut off any data
+#   sim_edges       transients: [rising, falling], the sim time (s) of each edge (load-tran: load
+#                   step up, step down; enable-startup: enable on, enable off). Each is t = 0 for
+#                   its edge, as the bench's trigger is for the measurement
+#   window_us       transients: [before, after] µs around each edge (negative, positive), or
+#                   { rising = [...], falling = [...] } for one per edge
+#   zoom_us         transients: a second column, the same way
 
 [[figure]]
 name = "load_reg"
@@ -42,3 +49,27 @@ sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
 zoom_vin = [1.7, 1.9]
 vout_range = [0.75, 1.25]
+
+[[figure]]
+name = "load_tran"
+kind = "load-tran"
+title = "Load transient"
+sim = "../sim_results/load_tran_and_en.csv"   # 0.202 s / 0.207 s load steps; the enable after 0.30 s isn't used
+measured = "../char_results/20261117-174422_JAFWAK_load-tran"
+sim_label = "Simulation (TT, 27 °C)"
+measured_label = "Measured (JAFWAK, 64 averages)"
+sim_edges = [0.202, 0.207]
+window_us = [-10, 100]
+zoom_us = [-1, 6]
+
+[[figure]]
+name = "enable"
+kind = "enable-startup"
+title = "Enable"
+sim = "../sim_results/load_tran_and_en.csv"   # enable on at 0.50 s, off at 0.30 s (0.65 s is the same)
+measured = "../char_results/20261114-124405_JAFWAK_enable-startup"
+sim_label = "Simulation (TT, 27 °C)"
+measured_label = "Measured (JAFWAK, 8 averages)"
+sim_edges = [0.500, 0.300]
+window_us = [-500, 4500]                                    # the measured capture: 0.5 ms before, 4.5 ms after
+zoom_us = { rising = [-100, 1000], falling = [-2, 10] }     # start of the ramp; the measured fall

@@ -25,7 +25,8 @@ Regenerating with unchanged inputs gives byte-identical PDFs, so only real chang
 ## Adding a figure
 
 1. **Export the sim from Cadence** as CSV into `sim_results/`. It needs two columns, `<signal> (<params>) X` and `<signal> (<params>) Y`, like `/vout (iload=0.001) X,/vout (iload=0.001) Y`.
-   - **Units:** X in A (load-reg) or V (line-reg), Y in V.
+   - **Units:** X in A (load-reg), V (line-reg) or s (load-tran, enable-startup), Y in V.
+   - **Transients:** one export can hold several events (`load_tran_and_en.csv` has the load steps and the enable). `sim_edges` picks the two edges a figure uses.
 2. **Pick the measured run** in `char_results/`. It must be valid: not `_INVALID`, `_SIM` or `_PARTIAL`, and `"valid": true` in `summary.json`.
 3. **Add a `[[figure]]` to `figures.toml`.** The keys are listed at the top of that file.
 4. **Run `uv run poe report-figures`,** then commit `figures/`.
@@ -34,6 +35,12 @@ Regenerating with unchanged inputs gives byte-identical PDFs, so only real chang
 
 Nothing: both curves are plotted exactly as they are in the files, with VOUT in absolute volts. Neither curve is shifted, scaled or aligned to meet the other, so a DC difference between simulation and measurement is visible. The axis never shows an offset like `+1.19`.
 
+**Transients** need one choice, the time origin:
+- **Measured:** t = 0 is the bench's trigger, the load-bank DIO edge or the enable edge, as saved in `waveform_<edge>.csv`.
+- **Simulated:** t = 0 is the `sim_edges` time of the same edge.
+- **What's plotted:** the measured trace is the bench's averaged `vout_v`, not its smoothed column.
+- **Where Spectre saved few points** (flat VOUT): the line runs to the panel edge from the nearest real sample beyond it, which is Spectre's own linear interpolation; no point is added.
+
 ## What it refuses
 
 Each of these stops with a message and exit code 2, before any figure is written:
@@ -41,9 +48,15 @@ Each of these stops with a message and exit code 2, before any figure is written
 - **A malformed sim CSV:** a header that isn't Cadence's, not exactly 2 columns, a value that isn't a number, NaN, or an X that doesn't increase.
 - **An unusable run:** invalid, simulated, partial, or a run of a different test from the figure's `kind`.
 - **A mismatched pair:** a line-reg sim whose header load (`iload=`) is more than 10 % from the run's load.
+- **A transient edge in the wrong place:** a sim VOUT just before a `sim_edges` time that isn't within 10 % of the measured VOUT before that edge (a load step while the LDO is off), or VOUT moving the wrong way (times swapped).
+- **A transient run without its waveforms:** `waveform_rising.csv` / `waveform_falling.csv` missing, or a load-tran run with no loads in `summary.json`.
 - **A wrong unit:** load-reg sim X that isn't in A.
 - **An axis that loses data:** a `zoom_vin` range with no data in it, or a `vout_range` that would cut data off.
 
 ## Style
 
-Every figure is the same size: 6.5 × 3.0 in, the report's text width. Every figure uses the same fonts, the same colours (measured in blue markers, simulation as an orange line, the bench plots' own blue and orange), and 1-2-5 tick steps. Line-regulation figures have two panels: the whole sweep (a) and the regulation range `zoom_vin` (b). Their `vout_range` is the same, so the 1 mA and 20 mA figures can be compared directly. The heading is `title` plus the test condition read from the run's `summary.json` (VIN for load-reg, load current for line-reg).
+- **Size:** every figure is 6.5 in wide, the report's text width. DC figures are 3.0 in tall; transient figures are 2.6 in per row, so 5.2 in.
+- **Look:** the same fonts, the same colours on every figure (the bench plots' own blue and orange), and 1-2-5 tick steps. Measured data is blue: markers for DC, a thin line for transients. Simulation is an orange line.
+- **Line regulation:** two panels, the whole sweep (a) and the regulation range `zoom_vin` (b). Both line-reg figures have the same `vout_range`, so the 1 mA and 20 mA figures can be compared directly.
+- **Transients:** one row per edge (load step up / down, enable on / off), each with its window and its zoom. Time is in µs, or in ms for spans over 2 ms.
+- **Heading:** `title` plus the test condition from the run's `summary.json`: VIN for load-reg and load-tran, load current for line-reg, both for enable-startup.

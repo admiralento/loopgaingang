@@ -25,7 +25,7 @@ import math
 import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -41,7 +41,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
-Kind = Literal["load-reg", "line-reg"]
+Kind = Literal["load-reg", "line-reg", "load-tran", "enable-startup"]
+TRANSIENT_KINDS = ("load-tran", "enable-startup")
+Span = tuple[float, float]
 
 # --- Style: one look for every figure in the report --------------------------------------------
 WIDTH_IN, HEIGHT_IN = 6.5, 3.0  # the report's text width; every figure is the same size
@@ -85,7 +87,20 @@ STYLE = {
 }
 
 VOUT_LABEL = r"$V_{OUT}$ (V)"
-X_LABELS: dict[str, str] = {"load-reg": r"$I_{LOAD}$ (mA)", "line-reg": r"$V_{IN}$ (V)"}
+X_LABELS: dict[str, str] = {
+    "load-reg": r"$I_{LOAD}$ (mA)",
+    "line-reg": r"$V_{IN}$ (V)",
+    "load-tran": "Time from the load step",
+    "enable-startup": "Time from the enable edge",
+}
+# ldo-bench's edge names. load-tran: load step up (VOUT dips), load step down (VOUT rises).
+# enable-startup: enable on (VOUT rises from 0), enable off (VOUT falls).
+EDGES = ("rising", "falling")
+VOUT_MOVES = {
+    "load-tran": {"rising": "down", "falling": "up"},
+    "enable-startup": {"rising": "up", "falling": "down"},
+}
+ROW_HEIGHT_IN = 2.6  # transient figures: one row per edge
 TICK_STEPS = [1, 2, 5, 10]  # ticks at 1-2-5 multiples only (no 2.5), so decimals match across figures
 
 
@@ -113,6 +128,26 @@ class FigureSpec(BaseModel):
         None,
         description="VOUT axis limits (V) of the main panel; the same on related figures to compare them",
     )
+    sim_edges: tuple[float, float] | None = Field(
+        None,
+        description="transients: time (s) in the sim of the rising edge, then of the falling edge "
+        "(load-tran: load step up, step down; enable-startup: enable on, enable off). Each becomes "
+        "t = 0 for its edge, as the bench's trigger is for the measurement",
+    )
+    window_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
+        None, description="transients: time span (µs) around each edge; one pair, or one per edge"
+    )
+    zoom_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
+        None, description="transients: a second column over this span (µs); one pair, or one per edge"
+    )
+
+    def spans(self, edge: str) -> list[Span]:
+        """The time spans (µs) of this edge's panels: the window, then the zoom if there is one."""
+        out = []
+        for value in (self.window_us, self.zoom_us):
+            if value is not None:
+                out.append(value[edge] if isinstance(value, dict) else value)
+        return out
 
     @model_validator(mode="after")
     def _zoom(self) -> FigureSpec:
@@ -124,6 +159,28 @@ class FigureSpec(BaseModel):
                 raise ValueError(f"zoom_vin must be [low, high] with low < high, got {self.zoom_vin}")
         if self.vout_range is not None and not self.vout_range[0] < self.vout_range[1]:
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
+        transient = self.kind in TRANSIENT_KINDS
+        given = [k for k in ("sim_edges", "window_us", "zoom_us") if getattr(self, k) is not None]
+        if not transient:
+            if given:
+                raise ValueError(f"{', '.join(given)}: for transient figures only")
+            return self
+        if self.sim_edges is None or self.window_us is None:
+            raise ValueError(f"{self.kind} figures need sim_edges and window_us")
+        if self.vout_range is not None:
+            raise ValueError("vout_range isn't used on transient figures (each panel scales to its edge)")
+        for key in ("window_us", "zoom_us"):
+            value = getattr(self, key)
+            if isinstance(value, dict) and set(value) != set(EDGES):
+                raise ValueError(f"{key} per edge needs both rising and falling, got {sorted(value)}")
+        for edge in EDGES:
+            for span in self.spans(edge):
+                if not (span[0] < 0 < span[1]):
+                    raise ValueError(
+                        f"{edge}: a span must run from before the edge to after it (low < 0 < high), got {span}"
+                    )
+        if min(self.sim_edges) < 0 or self.sim_edges[0] == self.sim_edges[1]:
+            raise ValueError(f"sim_edges must be two different times >= 0 s, got {self.sim_edges}")
         return self
 
 
@@ -161,7 +218,7 @@ def load_manifest(path: Path) -> list[FigureSpec]:
 # --- Simulation: Cadence CSV export ------------------------------------------------------------
 @dataclass(frozen=True)
 class SimCurve:
-    """One simulated waveform: x in the sweep's unit (A or V), y in V, x increasing."""
+    """One simulated waveform: x in the sweep's unit (A, V or s), y in V, x increasing."""
 
     signal: str  # e.g. "/vout"
     params: dict[str, str]  # from the header's parentheses, e.g. {"iload": "0.02"}
@@ -225,13 +282,19 @@ def read_sim_csv(path: Path) -> SimCurve:
 # --- Measurement: an ldo-bench run folder ------------------------------------------------------
 @dataclass(frozen=True)
 class MeasuredRun:
-    """A valid, real (not simulated) ldo-bench run: x in A or V by kind, VOUT in V, sorted by x."""
+    """A valid, real (not simulated) ldo-bench run.
+
+    DC tests: x in A or V by kind and VOUT in V, sorted by x. load-tran: `edges` maps "rising" /
+    "falling" to (t in s from the trigger, averaged VOUT in V), from waveform_<edge>.csv; x and
+    vout are empty.
+    """
 
     folder: Path
     test: str
     summary: dict
     x: np.ndarray
     vout: np.ndarray
+    edges: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
 
 
 _X_COLUMN = {"load-reg": "i_est_a", "line-reg": "vin_v"}
@@ -260,6 +323,8 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
         raise ReportInputError(f"{folder.name}: meta.json doesn't say it was measured (sim = false)")
     if summary.get("valid") is not True:
         raise ReportInputError(f"{folder.name}: not a valid run: {summary.get('issues')}")
+    if kind in TRANSIENT_KINDS:
+        return _read_transient(folder, kind, summary)
     try:
         with (folder / "data.csv").open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
@@ -279,9 +344,101 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
     return MeasuredRun(folder, kind, summary, x[order], v[order])
 
 
+def _read_transient(folder: Path, kind: Kind, summary: dict) -> MeasuredRun:
+    """Both edges' averaged VOUT (the bench's vout_v column; load-tran also saves a smoothed one,
+    which isn't used) from waveform_<edge>.csv. load-tran: each edge's loads must be in summary.json."""
+    edges = {}
+    for edge in EDGES:
+        info = (summary.get("edges") or {}).get(edge)
+        if not isinstance(info, dict):
+            raise ReportInputError(f"{folder.name}/summary.json: no {edge} edge")
+        if kind == "load-tran" and not all(isinstance(info.get(k), int | float) for k in ("i_from", "i_to")):
+            raise ReportInputError(f"{folder.name}/summary.json: the {edge} edge has no i_from / i_to")
+        path = folder / f"waveform_{edge}.csv"
+        try:
+            with path.open(newline="", encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+            t = np.array([float(r["t_s"]) for r in rows])
+            v = np.array([float(r["vout_v"]) for r in rows])
+        except FileNotFoundError as e:
+            raise ReportInputError(f"missing {path.name} in {folder}") from e
+        except (KeyError, TypeError, ValueError) as e:
+            raise ReportInputError(
+                f"{folder.name}/{path.name}: needs numeric t_s and vout_v columns ({e})"
+            ) from e
+        if len(t) < 2 or not (np.all(np.isfinite(t)) and np.all(np.isfinite(v))):
+            raise ReportInputError(f"{folder.name}/{path.name}: needs at least two finite points")
+        if not np.all(np.diff(t) > 0):
+            raise ReportInputError(f"{folder.name}/{path.name}: t_s must increase")
+        edges[edge] = (t, v)
+    empty = np.array([])
+    return MeasuredRun(folder, kind, summary, empty, empty, edges)
+
+
+def _with_neighbours(t: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """Mask of t within [lo, hi], plus the nearest sample beyond each end. Spectre writes few points
+    where VOUT is flat, so without those neighbours a line could stop short of the panel edge; the
+    panel's limits clip them. Between two real samples the line is Spectre's own interpolation."""
+    first = max(int(np.searchsorted(t, lo, side="right")) - 1, 0)
+    last = min(int(np.searchsorted(t, hi, side="left")), len(t) - 1)
+    sel = np.zeros(len(t), dtype=bool)
+    sel[first : last + 1] = True
+    return sel
+
+
+def sim_edge(spec: FigureSpec, sim: SimCurve, edge: str) -> tuple[np.ndarray, np.ndarray]:
+    """The sim around one edge: (t in s from it, VOUT in V) over the edge's window, with neighbours."""
+    assert spec.sim_edges is not None
+    t0 = spec.sim_edges[EDGES.index(edge)]
+    window = spec.spans(edge)[0]
+    lo, hi = (w * 1e-6 for w in window)
+    t = sim.x - t0
+    sel = _with_neighbours(t, lo, hi)
+    if not (np.any(t[sel] <= 0) and np.any((t[sel] > 0) & (t[sel] <= hi))):
+        raise ReportInputError(
+            f"{spec.name}: the sim has no samples on both sides of its {edge} edge at {t0:g} s "
+            f"(up to {window[1]:g} µs after it)"
+        )
+    return t[sel], sim.y[sel]
+
+
+def _check_transient(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+    """sim_edges must point at the right events in the sim. Two checks per edge:
+
+    - VOUT just before the sim's edge is within 10 % (of the measured VOUT's full scale) of the
+      measured VOUT before its edge: catches a load step placed while the LDO is off, or an enable
+      edge placed while it is already on.
+    - VOUT moves the way that edge moves it (VOUT_MOVES): catches swapped or misplaced times.
+    """
+    assert spec.sim_edges is not None
+    if sim.x.max() > 1e3:
+        raise ReportInputError(f"{spec.sim.name}: X should be time in s, goes up to {sim.x.max():g}")
+    for edge in EDGES:
+        t0 = spec.sim_edges[EDGES.index(edge)]
+        t, v = sim_edge(spec, sim, edge)
+        before, after = v[t <= 0][-1], v[t > 0]
+        mt, mv = run.edges[edge]
+        measured_before = float(np.mean(mv[mt < 0])) if np.any(mt < 0) else float(mv[0])
+        full_scale = float(np.max(np.abs(mv)))
+        if abs(before - measured_before) > 0.1 * full_scale:
+            raise ReportInputError(
+                f"{spec.name}: sim VOUT is {before:.3f} V just before its {edge} edge at {t0:g} s, "
+                f"the measured run {measured_before:.3f} V: not the same state (is sim_edges right?)"
+            )
+        down, up = before - after.min(), after.max() - before
+        moved = "up" if up > down else "down"
+        if moved != VOUT_MOVES[spec.kind][edge]:
+            raise ReportInputError(
+                f"{spec.name}: the sim's {edge} edge at {t0:g} s moves VOUT {moved}; that edge moves it "
+                f"{VOUT_MOVES[spec.kind][edge]} (sim_edges swapped?)"
+            )
+
+
 def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     """Refuse pairs that don't describe the same conditions (as far as the files say)."""
-    if spec.kind == "load-reg":
+    if spec.kind in TRANSIENT_KINDS:
+        _check_transient(spec, sim, run)
+    elif spec.kind == "load-reg":
         if sim.x.min() < 0 or sim.x.max() > 1:
             raise ReportInputError(
                 f"{spec.sim.name}: X should be the load current in A, got {sim.x.min():g} to {sim.x.max():g}"
@@ -313,7 +470,83 @@ def _conditions(kind: Kind, run: MeasuredRun) -> str:
         return rf"$V_{{IN}}$ = {s['vin_set']:.2f} V"
     if kind == "line-reg" and isinstance(s.get("i_load_a"), int | float):
         return rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA"
-    return ""
+    parts = []
+    if kind in TRANSIENT_KINDS and isinstance(s.get("vin"), int | float):
+        parts.append(rf"$V_{{IN}}$ = {s['vin']:.2f} V")
+    if kind == "enable-startup" and isinstance(s.get("i_load_a"), int | float):
+        parts.append(rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA")
+    return "  ·  ".join(parts)
+
+
+def _edge_title(kind: Kind, run: MeasuredRun, edge: str) -> str:
+    """'Load step up, 1 → 20 mA' (the measured loads, from the run's summary) or 'Enable on'."""
+    if kind == "enable-startup":
+        return "Enable on (startup)" if edge == "rising" else "Enable off"
+    info = run.summary["edges"][edge]
+    word = "up" if edge == "rising" else "down"
+    return f"Load step {word}, {info['i_from'] * 1e3:.0f} → {info['i_to'] * 1e3:.0f} mA"
+
+
+def _num(x: float) -> str:
+    """A number for a title, with a typographic minus (U+2212) like the tick labels."""
+    return f"{x:g}".replace("-", "\u2212")
+
+
+def _time_unit(span_us: Span) -> tuple[str, float]:
+    """('ms', 1e-3) for spans over 2 ms, else ('µs', 1): the axis unit and the µs -> unit factor."""
+    return ("ms", 1e-3) if span_us[1] - span_us[0] > 2000 else ("µs", 1.0)
+
+
+def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str, span_us: Span) -> None:
+    """One edge over span_us: the sim as a line, the measured averaged VOUT as a thinner line."""
+    unit, k = _time_unit(span_us)
+    st, sv = sim_edge(spec, sim, edge)
+    mt, mv = run.edges[edge]
+    st, mt = st * 1e6, mt * 1e6  # µs
+    m_sel = (mt >= span_us[0]) & (mt <= span_us[1])
+    s_in = (st >= span_us[0]) & (st <= span_us[1])
+    if not s_in.any() or not m_sel.any():
+        raise ReportInputError(f"{spec.name}: {span_us} µs holds no simulated or no measured {edge} samples")
+    s_sel = _with_neighbours(st, *span_us)
+    ax.axvline(0, color=INK_2, lw=0.6, ls=(0, (2, 2)), zorder=1)
+    ax.plot(mt[m_sel] * k, mv[m_sel], color=MEASURED_COLOR, lw=0.9, label=spec.measured_label, zorder=2)
+    ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
+    ax.set_xlim(span_us[0] * k, span_us[1] * k)
+    ax.set_xlabel(f"{X_LABELS[spec.kind]} ({unit})")
+    ax.set_ylabel(VOUT_LABEL)
+    for axis in (ax.xaxis, ax.yaxis):
+        axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+
+
+def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
+    """One row per edge: its window, then its zoom (if any). x labels only on the bottom row when
+    every row has the same spans; otherwise on each panel, since the units can differ by row."""
+    ncols = len(spec.spans(EDGES[0]))
+    fig, axes = plt.subplots(
+        len(EDGES),
+        ncols,
+        figsize=(WIDTH_IN, ROW_HEIGHT_IN * len(EDGES)),
+        layout="constrained",
+        squeeze=False,
+    )
+    letters = iter("abcdefgh")
+    for row, edge in zip(axes, EDGES, strict=True):
+        for col, (ax, span) in enumerate(zip(row, spec.spans(edge), strict=True)):
+            _draw_edge(ax, spec, sim, run, edge, span)
+            unit, k = _time_unit(span)
+            what = (
+                _edge_title(spec.kind, run, edge)
+                if col == 0
+                else f"zoom, {_num(span[0] * k)} to {_num(span[1] * k)} {unit}"
+            )
+            ax.set_title(f"({next(letters)}) {what}", fontweight="normal")
+    if all(spec.spans(e) == spec.spans(EDGES[0]) for e in EDGES):
+        for ax in axes[:-1].flat:
+            ax.set_xlabel("")
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    order = [labels.index(spec.sim_label), labels.index(spec.measured_label)]  # same order as the DC figures
+    fig.legend([handles[i] for i in order], [labels[i] for i in order], loc="outside lower center", ncols=2)
+    return fig, axes[0]
 
 
 def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float] | None) -> None:
@@ -339,9 +572,12 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
 
 
 def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
-    """The figure for one pair; with zoom_vin, the whole sweep (a) next to the zoom (b)."""
+    """The figure for one pair. DC: with zoom_vin, the whole sweep (a) next to the zoom (b).
+    Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it."""
     with plt.rc_context(STYLE):
-        if spec.zoom_vin is None:
+        if spec.kind in TRANSIENT_KINDS:
+            fig, axes = _transient_figure(spec, sim, run)
+        elif spec.zoom_vin is None:
             fig, ax = plt.subplots(figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
             _draw(ax, spec, sim, run, None)
             axes = [ax]

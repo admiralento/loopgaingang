@@ -72,7 +72,7 @@ def test_reads_a_cadence_export(tmp_path):
 
 
 def test_reads_the_files_in_sim_results():
-    for name in ("load_reg.csv", "line_reg_1mA.csv", "line_reg_20mA.csv"):
+    for name in ("load_reg.csv", "line_reg_1mA.csv", "line_reg_20mA.csv", "load_tran_and_en.csv"):
         c = mf.read_sim_csv(REPO / "sim_results" / name)
         assert c.signal == "/vout" and len(c.x) > 30
 
@@ -156,7 +156,7 @@ def test_load_reg_sim_must_be_in_amps(tmp_path):
 # --- Manifest --------------------------------------------------------------------------------
 def test_the_committed_manifest_is_valid_and_its_files_exist():
     specs = mf.load_manifest(mf.DEFAULT_MANIFEST)
-    assert {s.name for s in specs} >= {"load_reg", "line_reg_1mA", "line_reg_20mA"}
+    assert {s.name for s in specs} >= {"load_reg", "line_reg_1mA", "line_reg_20mA", "load_tran", "enable"}
     for s in specs:
         assert s.sim.is_file(), s.sim
         assert s.measured.is_dir(), s.measured
@@ -293,3 +293,176 @@ def test_the_committed_figures_build(tmp_path):
     assert mf.main(["--out", str(tmp_path)]) == 0
     names = {s.name for s in mf.load_manifest(mf.DEFAULT_MANIFEST)}
     assert {f.stem for f in tmp_path.glob("*.pdf")} == names
+
+
+# --- Transients (load-tran, enable-startup) ----------------------------------------------------
+def transient_sim(tmp_path: Path, kind: str) -> Path:
+    """A sim like Cadence's: sparse where flat, dense at each edge. load-tran: steps at 0.2 s (up)
+    and 0.3 s (down); enable-startup: off at 0.2 s, on at 0.3 s (off before 0.1 s too)."""
+    t = np.unique(
+        np.r_[
+            0.0,
+            np.linspace(0.05, 0.0501, 10),
+            0.1,
+            np.linspace(0.2, 0.2001, 50),
+            0.25,
+            np.linspace(0.3, 0.3001, 50),
+            0.4,
+        ]
+    )
+    if kind == "load-tran":
+        v = np.full_like(t, 1.205)
+        v[(t > 0.2) & (t < 0.2001)] = 1.195  # dip on the step up
+        v[(t > 0.3) & (t < 0.3001)] = 1.215  # kick on the step down
+        v[t < 0.1] = 0.0  # still off at the start, as in the real export
+    else:
+        v = np.where((t > 0.2) & (t <= 0.3), 0.0, 1.205)  # off at 0.2 s, on at 0.3 s
+        v[(t > 0.3) & (t < 0.30005)] = 0.6  # part way up
+    lines = [
+        '"/vout (modelFiles=tsmc180.scs:TT,temperature=27) X","/vout (modelFiles=tsmc180.scs:TT,temperature=27) Y"'
+    ]
+    lines += [f"{a!r},{b!r}" for a, b in zip(t.tolist(), v.tolist(), strict=True)]
+    return sim_csv(tmp_path, "\n".join(lines) + "\n", f"{kind}.csv")
+
+
+def transient_run(tmp_path: Path, kind: str, name: str | None = None) -> Path:
+    """A saved load-tran / enable-startup run: summary edges and waveform_<edge>.csv, t = 0 at the trigger."""
+    folder = tmp_path / (name or f"20261117-174422_JAFWAK_{kind}")
+    folder.mkdir()
+    (folder / "meta.json").write_text(json.dumps({"test": kind, "sim": False}))
+    t = np.linspace(-20e-6, 100e-6, 121)
+    if kind == "load-tran":
+        edges = {"rising": {"i_from": 0.001, "i_to": 0.020}, "falling": {"i_from": 0.020, "i_to": 0.001}}
+        waves = {"rising": np.where(t < 0, 1.1945, 1.1906), "falling": np.where(t < 0, 1.1905, 1.1943)}
+    else:
+        edges = {"rising": {"vout": {}}, "falling": {"vout": {}}}
+        waves = {"rising": np.where(t < 0, 0.0, 1.19), "falling": np.where(t < 0, 1.19, 0.0)}
+    summary = {"valid": True, "issues": [], "vin": 1.8, "i_load_a": 0.0048, "edges": edges}
+    (folder / "summary.json").write_text(json.dumps(summary))
+    for edge, v in waves.items():
+        rows = ["t_s,vout_v,vout_smoothed_v"] + [
+            f"{a!r},{b!r},{b + 1!r}" for a, b in zip(t.tolist(), v.tolist(), strict=True)
+        ]
+        (folder / f"waveform_{edge}.csv").write_text("\n".join(rows) + "\n")
+    return folder
+
+
+def tspec(tmp_path: Path, kind: str = "load-tran", **kw) -> mf.FigureSpec:
+    fields = {
+        "name": "tr",
+        "kind": kind,
+        "sim": transient_sim(tmp_path, kind),
+        "measured": transient_run(tmp_path, kind),
+        "sim_edges": (0.2, 0.3) if kind == "load-tran" else (0.3, 0.2),
+        "window_us": (-10, 100),
+    } | kw
+    return mf.FigureSpec(**fields)
+
+
+def _load(s):
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    mf.check_pair(s, sim, run)
+    return sim, run
+
+
+def test_load_tran_aligns_each_edge_at_its_step_and_changes_nothing(tmp_path):
+    s = tspec(tmp_path, zoom_us=(-1, 6))
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    assert len(fig.axes) == 4  # 2 edges x (window, zoom)
+    up = _data_lines(fig.axes[0])
+    st = up["Simulation"].get_xdata()
+    assert np.isclose(st, 0).any()  # the 0.2 s step is t = 0
+    keep = (sim.x - 0.2) * 1e6
+    assert np.array_equal(up["Simulation"].get_ydata(), sim.y[np.isin(keep, st)])  # values untouched
+    mt, mv = run.edges["rising"]
+    shown = (mt >= -10e-6) & (mt <= 100e-6)  # the window
+    assert np.allclose(up["Measured"].get_xdata(), mt[shown] * 1e6)
+    assert np.array_equal(up["Measured"].get_ydata(), mv[shown])  # vout_v, not the smoothed column
+    assert fig.axes[0].get_title(loc="left") == "(a) Load step up, 1 → 20 mA"
+    assert fig.axes[1].get_title(loc="left") == "(b) zoom, \u22121 to 6 µs"
+    fig.canvas.draw()
+    assert all(ax.yaxis.get_offset_text().get_text() == "" for ax in fig.axes)
+
+
+def test_sim_line_reaches_the_panel_edge_where_spectre_wrote_no_points(tmp_path):
+    s = tspec(tmp_path)
+    sim, run = _load(s)
+    st = _data_lines(mf.make_figure(s, sim, run).axes[1])["Simulation"].get_xdata()  # the step down
+    assert st.min() < -10 and st.max() > 100  # a real sample beyond each end (the axes clip it)
+
+
+def test_load_step_on_the_ldo_while_off_is_refused(tmp_path):
+    s = tspec(tmp_path, sim_edges=(0.05, 0.3))  # VOUT is 0 V at 0.05 s in the sim
+    with pytest.raises(mf.ReportInputError, match="not the same state"):
+        _load(s)
+
+
+def test_swapped_load_steps_are_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match="swapped"):
+        _load(tspec(tmp_path, sim_edges=(0.3, 0.2)))
+
+
+def test_enable_figure_with_a_span_per_edge(tmp_path):
+    s = tspec(
+        tmp_path,
+        "enable-startup",
+        window_us=(-500, 4500),
+        zoom_us={"rising": (-100, 1000), "falling": (-2, 10)},
+    )
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    a, b, c, d = fig.axes
+    assert a.get_xlim() == (-0.5, 4.5) and "(ms)" in a.get_xlabel()  # over 2 ms: in ms
+    assert b.get_xlim() == (-100, 1000) and "(µs)" in b.get_xlabel()
+    assert d.get_xlim() == (-2, 10)
+    assert a.get_xlabel() and c.get_xlabel()  # spans differ by row: every panel keeps its label
+    assert (
+        a.get_title(loc="left") == "(a) Enable on (startup)" and c.get_title(loc="left") == "(c) Enable off"
+    )
+    assert "4.8 mA" in fig.get_suptitle()
+
+
+def test_enable_edges_swapped_are_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match=r"not the same state|swapped"):
+        _load(tspec(tmp_path, "enable-startup", sim_edges=(0.2, 0.3)))
+
+
+def test_load_tran_run_without_its_loads_is_refused(tmp_path):
+    s = tspec(tmp_path)
+    summary = json.loads((s.measured / "summary.json").read_text())
+    del summary["edges"]["falling"]["i_to"]
+    (s.measured / "summary.json").write_text(json.dumps(summary))
+    with pytest.raises(mf.ReportInputError, match="no i_from / i_to"):
+        mf.read_run(s.measured, "load-tran")
+
+
+def test_transient_run_missing_a_waveform_is_refused(tmp_path):
+    s = tspec(tmp_path)
+    (s.measured / "waveform_falling.csv").unlink()
+    with pytest.raises(mf.ReportInputError, match=r"missing waveform_falling\.csv"):
+        mf.read_run(s.measured, "load-tran")
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("", "need sim_edges and window_us"),
+        ("sim_edges=[0.2,0.3]\nwindow_us=[10,100]\n", "before the edge"),
+        ("sim_edges=[0.2,0.2]\nwindow_us=[-10,100]\n", "two different times"),
+        ("sim_edges=[0.2,0.3]\nwindow_us={rising=[-10,100]}\n", "both rising and falling"),
+        ("sim_edges=[0.2,0.3]\nwindow_us=[-10,100]\nvout_range=[1,2]\n", "vout_range"),
+    ],
+)
+def test_bad_transient_manifest_is_refused(tmp_path, extra, message):
+    p = tmp_path / "figures.toml"
+    p.write_text(f'[[figure]]\nname="a"\nkind="load-tran"\nsim="s"\nmeasured="m"\n{extra}')
+    with pytest.raises(mf.ReportInputError, match=message):
+        mf.load_manifest(p)
+
+
+def test_transient_keys_on_a_dc_figure_are_refused(tmp_path):
+    p = tmp_path / "figures.toml"
+    p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_edges=[0.2,0.3]\n')
+    with pytest.raises(mf.ReportInputError, match="transient figures only"):
+        mf.load_manifest(p)
