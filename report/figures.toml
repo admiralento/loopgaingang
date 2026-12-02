@@ -1,0 +1,44 @@
+# Report figures: one [[figure]] per simulation / measurement pair.
+# Paths are relative to this file. Draw them with `uv run poe report-figures` (from ldo_bench/).
+#
+#   name            output file name: figures/<name>.pdf and .png
+#   kind            "load-reg" or "line-reg" (the ldo-bench test the measured run is)
+#   title           heading on the figure ("" for none); the test condition is added from the run
+#   sim             Cadence CSV export (two columns, "<signal> (...) X" and "... Y")
+#   measured        a valid ldo-bench run folder (not _SIM, not _INVALID)
+#   sim_label       legend entry for the simulation (default "Simulation")
+#   measured_label  legend entry for the measurement (default "Measured")
+#   zoom_vin        line-reg only: [low, high] V, a second panel over that VIN range
+#   vout_range      [low, high] V for the main panel's VOUT axis (same on related figures);
+#                   refused if it would cut off any data
+
+[[figure]]
+name = "load_reg"
+kind = "load-reg"
+title = "Load regulation"
+sim = "../sim_results/load_reg.csv"
+measured = "../char_results/20261117-171305_JAFWAK_load-reg"
+sim_label = "Simulation (TT)"
+measured_label = "Measured (JAFWAK)"
+
+[[figure]]
+name = "line_reg_1mA"
+kind = "line-reg"
+title = "Line regulation"
+sim = "../sim_results/line_reg_1mA.csv"
+measured = "../char_results/20261117-181032_JAFWAK_line-reg"
+sim_label = "Simulation (TT)"
+measured_label = "Measured (JAFWAK)"
+zoom_vin = [1.7, 1.9]
+vout_range = [0.75, 1.25]
+
+[[figure]]
+name = "line_reg_20mA"
+kind = "line-reg"
+title = "Line regulation"
+sim = "../sim_results/line_reg_20mA.csv"
+measured = "../char_results/20261117-175623_JAFWAK_line-reg"
+sim_label = "Simulation (TT)"
+measured_label = "Measured (JAFWAK)"
+zoom_vin = [1.7, 1.9]
+vout_range = [0.75, 1.25]
