@@ -45,7 +45,7 @@ The script writes every time point Spectre saved, at full precision, and doesn't
 ## Adding a figure
 
 1. **Export the sim from Cadence** into `sim_results/`, with `cadence/export_sims.ocn` or by hand. Each signal needs an X and a Y column, `<signal> (<params>) X` and `<signal> (<params>) Y`, like `/vout (iload=0.001) X,/vout (iload=0.001) Y`.
-   - **Units:** X in A (load-reg), V (line-reg) or s (load-tran, line-tran, enable-startup), Y in V.
+   - **Units:** X in A (load-reg), V (line-reg), °C (temp-curve) or s (load-tran, line-tran, enable-startup), Y in V.
    - **Transients:** one export can hold several events (`load_tran_and_en.csv` has the load steps and the enable). `sim_edges` picks the two edges a figure uses.
 2. **Pick the measured run** in `char_results/`. It must be valid: not `_INVALID`, `_SIM` or `_PARTIAL`, and `"valid": true` in `summary.json`.
 3. **Add a `[[figure]]` to `figures.toml`.** The keys are listed at the top of that file.
@@ -72,13 +72,14 @@ Each of these stops with a message and exit code 2, before any figure is written
 - **A mismatched pair:** a line-reg sim whose header load (`iload=`) is more than 10 % from the run's load.
 - **A transient edge in the wrong place:** a sim VOUT just before a `sim_edges` time that isn't within 10 % of the measured VOUT before that edge (a load step while the LDO is off), or VOUT moving the wrong way (times swapped).
 - **A transient run without its waveforms:** `waveform_rising.csv` / `waveform_falling.csv` missing, or a load-tran run with no loads in `summary.json`.
-- **A wrong unit:** load-reg sim X that isn't in A.
-- **An axis that loses data:** a `zoom_vin` range with no data in it, or a `vout_range` that would cut data off.
+- **A wrong unit:** load-reg sim X that isn't in A, or temp-curve X that isn't in °C (K, for example).
+- **An axis that loses data:** a `zoom_x` range with no data in it, or a `vout_range` that would cut data off.
 
 ## Style
 
 - **Size:** every figure is 6.5 in wide, the report's text width. DC figures and transients without a zoom are 3.0 in tall; transients with a zoom are 2.6 in per row, so 5.2 in.
 - **Look:** the same fonts, the same colours on every figure (the bench plots' own blue and orange), and 1-2-5 tick steps. Measured data is blue: markers for DC, a thin line for transients. Simulation is an orange line.
-- **Line regulation:** two panels, the whole sweep (a) and the regulation range `zoom_vin` (b). Both line-reg figures have the same `vout_range`, so the 1 mA and 20 mA figures can be compared directly.
+- **Line regulation:** two panels, the whole sweep (a) and the regulation range `zoom_x` (b). Both line-reg figures have the same `vout_range`, so the 1 mA and 20 mA figures can be compared directly.
+- **Temperature:** the measured points are `temp-curve`'s `curve.csv`: one per 0.5 °C bin, the mean VOUT of the runs in it, against the bin's mean TMP235 temperature. That is the board's temperature, not the die's. Two panels: the simulated range (a) and the measured one (b), with the legend under the figure.
 - **Transients:** with a zoom, one row per edge (load step up / down, VIN up / down, enable on / off), each with its window and its zoom. Without one, the two edges side by side, the size of a DC figure. Time is in µs, or in ms for spans over 2 ms.
-- **Heading:** `title` plus the test condition from the run's `summary.json`: VIN for load-reg and load-tran, load current for line-reg and line-tran, both for enable-startup.
+- **Heading:** `title` plus the test condition from the run's `summary.json`: VIN for load-reg and load-tran, load current for line-reg and line-tran, both for enable-startup, VIN for temp-curve (from its curve settings).
