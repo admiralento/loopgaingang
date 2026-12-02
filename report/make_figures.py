@@ -41,8 +41,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
-Kind = Literal["load-reg", "line-reg", "load-tran", "enable-startup"]
-TRANSIENT_KINDS = ("load-tran", "enable-startup")
+Kind = Literal["load-reg", "line-reg", "load-tran", "line-tran", "enable-startup"]
+TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
 Span = tuple[float, float]
 
 # --- Style: one look for every figure in the report --------------------------------------------
@@ -91,13 +91,16 @@ X_LABELS: dict[str, str] = {
     "load-reg": r"$I_{LOAD}$ (mA)",
     "line-reg": r"$V_{IN}$ (V)",
     "load-tran": "Time from the load step",
+    "line-tran": "Time from the VIN step",
     "enable-startup": "Time from the enable edge",
 }
 # ldo-bench's edge names. load-tran: load step up (VOUT dips), load step down (VOUT rises).
-# enable-startup: enable on (VOUT rises from 0), enable off (VOUT falls).
+# line-tran: VIN step up (VOUT rises), VIN step down. enable-startup: enable on (VOUT rises from 0),
+# enable off (VOUT falls).
 EDGES = ("rising", "falling")
 VOUT_MOVES = {
     "load-tran": {"rising": "down", "falling": "up"},
+    "line-tran": {"rising": "up", "falling": "down"},
     "enable-startup": {"rising": "up", "falling": "down"},
 }
 ROW_HEIGHT_IN = 2.6  # transient figures: one row per edge
@@ -131,7 +134,7 @@ class FigureSpec(BaseModel):
     sim_edges: tuple[float, float] | None = Field(
         None,
         description="transients: time (s) in the sim of the rising edge, then of the falling edge "
-        "(load-tran: load step up, step down; enable-startup: enable on, enable off). Each becomes "
+        "(load-tran: load step up, step down; line-tran: VIN up, down; enable-startup: enable on, off). Each becomes "
         "t = 0 for its edge, as the bench's trigger is for the measurement",
     )
     window_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
@@ -233,13 +236,21 @@ def _parse_header(cell: str, axis: str, path: Path) -> tuple[str, dict[str, str]
     m = _HEADER.match(cell.strip())
     if not m or m["axis"] != axis:
         raise ReportInputError(f"{path}: header {cell!r} isn't a Cadence '<signal> (...) {axis}' column")
-    params = {}
+    # "a=1,b=x,y,c=2": a value may itself be a comma-separated list (Cadence's modelFiles), so a
+    # part without "=" continues the previous value; the first part must be name=value.
+    params: dict[str, str] = {}
+    key = None
     for part in (m["params"] or "").split(","):
-        if part.strip():
-            key, sep, value = part.partition("=")
-            if not sep:
-                raise ReportInputError(f"{path}: can't read {part!r} in header {cell!r} as name=value")
-            params[key.strip()] = value.strip()
+        if not part.strip():
+            continue
+        name, sep, value = part.partition("=")
+        if sep:
+            key = name.strip()
+            params[key] = value.strip()
+        elif key is None:
+            raise ReportInputError(f"{path}: can't read {part!r} in header {cell!r} as name=value")
+        else:
+            params[key] += "," + part.strip()
     return m["signal"].strip(), params
 
 
@@ -284,9 +295,10 @@ def read_sim_csv(path: Path) -> SimCurve:
 class MeasuredRun:
     """A valid, real (not simulated) ldo-bench run.
 
-    DC tests: x in A or V by kind and VOUT in V, sorted by x. load-tran: `edges` maps "rising" /
-    "falling" to (t in s from the trigger, averaged VOUT in V), from waveform_<edge>.csv; x and
-    vout are empty.
+    DC tests: x in A or V by kind and VOUT in V, sorted by x. Transients: `edges` maps "rising" /
+    "falling" to the edge's captures, each (t in s from the trigger, averaged VOUT in V), finest
+    first: waveform_<edge>.csv, then waveform_long_<edge>.csv if the run saved one (line-tran);
+    x and vout are empty.
     """
 
     folder: Path
@@ -294,7 +306,7 @@ class MeasuredRun:
     summary: dict
     x: np.ndarray
     vout: np.ndarray
-    edges: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
+    edges: dict[str, list[tuple[np.ndarray, np.ndarray]]] = field(default_factory=dict)
 
 
 _X_COLUMN = {"load-reg": "i_est_a", "line-reg": "vin_v"}
@@ -344,33 +356,53 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
     return MeasuredRun(folder, kind, summary, x[order], v[order])
 
 
+def _read_capture(folder: Path, name: str) -> tuple[np.ndarray, np.ndarray]:
+    """(t_s, vout_v) from one waveform CSV: finite, at least two points, t increasing."""
+    path = folder / name
+    try:
+        with path.open(newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        t = np.array([float(r["t_s"]) for r in rows])
+        v = np.array([float(r["vout_v"]) for r in rows])
+    except FileNotFoundError as e:
+        raise ReportInputError(f"missing {name} in {folder}") from e
+    except (KeyError, TypeError, ValueError) as e:
+        raise ReportInputError(f"{folder.name}/{name}: needs numeric t_s and vout_v columns ({e})") from e
+    if len(t) < 2 or not (np.all(np.isfinite(t)) and np.all(np.isfinite(v))):
+        raise ReportInputError(f"{folder.name}/{name}: needs at least two finite points")
+    if not np.all(np.diff(t) > 0):
+        raise ReportInputError(f"{folder.name}/{name}: t_s must increase")
+    return t, v
+
+
+def capture_for(
+    spec: FigureSpec, run: MeasuredRun, edge: str, span_us: Span
+) -> tuple[np.ndarray, np.ndarray]:
+    """The finest measured capture of `edge` that covers span_us (µs) end to end."""
+    lo, hi = span_us[0] * 1e-6, span_us[1] * 1e-6
+    for t, v in run.edges[edge]:
+        if t[0] <= lo and t[-1] >= hi:
+            return t, v
+    have = ", ".join(f"{t[0] * 1e6:.0f} to {t[-1] * 1e6:.0f} µs" for t, _ in run.edges[edge])
+    raise ReportInputError(f"{spec.name}: no measured {edge} capture covers {span_us} µs (have {have})")
+
+
 def _read_transient(folder: Path, kind: Kind, summary: dict) -> MeasuredRun:
     """Both edges' averaged VOUT (the bench's vout_v column; load-tran also saves a smoothed one,
-    which isn't used) from waveform_<edge>.csv. load-tran: each edge's loads must be in summary.json."""
+    which isn't used) from waveform_<edge>.csv and, if saved, waveform_long_<edge>.csv. load-tran /
+    line-tran: each edge's loads / VIN levels must be in summary.json."""
     edges = {}
     for edge in EDGES:
         info = (summary.get("edges") or {}).get(edge)
         if not isinstance(info, dict):
             raise ReportInputError(f"{folder.name}/summary.json: no {edge} edge")
-        if kind == "load-tran" and not all(isinstance(info.get(k), int | float) for k in ("i_from", "i_to")):
-            raise ReportInputError(f"{folder.name}/summary.json: the {edge} edge has no i_from / i_to")
-        path = folder / f"waveform_{edge}.csv"
-        try:
-            with path.open(newline="", encoding="utf-8") as fh:
-                rows = list(csv.DictReader(fh))
-            t = np.array([float(r["t_s"]) for r in rows])
-            v = np.array([float(r["vout_v"]) for r in rows])
-        except FileNotFoundError as e:
-            raise ReportInputError(f"missing {path.name} in {folder}") from e
-        except (KeyError, TypeError, ValueError) as e:
-            raise ReportInputError(
-                f"{folder.name}/{path.name}: needs numeric t_s and vout_v columns ({e})"
-            ) from e
-        if len(t) < 2 or not (np.all(np.isfinite(t)) and np.all(np.isfinite(v))):
-            raise ReportInputError(f"{folder.name}/{path.name}: needs at least two finite points")
-        if not np.all(np.diff(t) > 0):
-            raise ReportInputError(f"{folder.name}/{path.name}: t_s must increase")
-        edges[edge] = (t, v)
+        needs = {"load-tran": ("i_from", "i_to"), "line-tran": ("vin_from", "vin_to")}.get(kind, ())
+        if not all(isinstance(info.get(k), int | float) for k in needs):
+            raise ReportInputError(f"{folder.name}/summary.json: the {edge} edge has no {' / '.join(needs)}")
+        captures = [_read_capture(folder, f"waveform_{edge}.csv")]
+        if (folder / f"waveform_long_{edge}.csv").exists():
+            captures.append(_read_capture(folder, f"waveform_long_{edge}.csv"))
+        edges[edge] = captures
     empty = np.array([])
     return MeasuredRun(folder, kind, summary, empty, empty, edges)
 
@@ -417,7 +449,7 @@ def _check_transient(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
         t0 = spec.sim_edges[EDGES.index(edge)]
         t, v = sim_edge(spec, sim, edge)
         before, after = v[t <= 0][-1], v[t > 0]
-        mt, mv = run.edges[edge]
+        mt, mv = run.edges[edge][0]
         measured_before = float(np.mean(mv[mt < 0])) if np.any(mt < 0) else float(mv[0])
         full_scale = float(np.max(np.abs(mv)))
         if abs(before - measured_before) > 0.1 * full_scale:
@@ -471,18 +503,22 @@ def _conditions(kind: Kind, run: MeasuredRun) -> str:
     if kind == "line-reg" and isinstance(s.get("i_load_a"), int | float):
         return rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA"
     parts = []
-    if kind in TRANSIENT_KINDS and isinstance(s.get("vin"), int | float):
+    if kind in ("load-tran", "enable-startup") and isinstance(s.get("vin"), int | float):
         parts.append(rf"$V_{{IN}}$ = {s['vin']:.2f} V")
-    if kind == "enable-startup" and isinstance(s.get("i_load_a"), int | float):
+    if kind in ("enable-startup", "line-tran") and isinstance(s.get("i_load_a"), int | float):
         parts.append(rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA")
     return "  ·  ".join(parts)
 
 
 def _edge_title(kind: Kind, run: MeasuredRun, edge: str) -> str:
-    """'Load step up, 1 → 20 mA' (the measured loads, from the run's summary) or 'Enable on'."""
+    """'Load step up, 1 → 20 mA' or 'VIN step up, 1.75 → 1.85 V' (measured, from the run's summary),
+    or 'Enable on'."""
     if kind == "enable-startup":
         return "Enable on (startup)" if edge == "rising" else "Enable off"
     info = run.summary["edges"][edge]
+    if kind == "line-tran":
+        word = "up" if edge == "rising" else "down"
+        return rf"$V_{{IN}}$ step {word}, {info['vin_from']:.2f} → {info['vin_to']:.2f} V"
     word = "up" if edge == "rising" else "down"
     return f"Load step {word}, {info['i_from'] * 1e3:.0f} → {info['i_to'] * 1e3:.0f} mA"
 
@@ -501,7 +537,7 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
     """One edge over span_us: the sim as a line, the measured averaged VOUT as a thinner line."""
     unit, k = _time_unit(span_us)
     st, sv = sim_edge(spec, sim, edge)
-    mt, mv = run.edges[edge]
+    mt, mv = capture_for(spec, run, edge, span_us)
     st, mt = st * 1e6, mt * 1e6  # µs
     m_sel = (mt >= span_us[0]) & (mt <= span_us[1])
     s_in = (st >= span_us[0]) & (st <= span_us[1])
@@ -519,9 +555,21 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
 
 
 def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
-    """One row per edge: its window, then its zoom (if any). x labels only on the bottom row when
-    every row has the same spans; otherwise on each panel, since the units can differ by row."""
+    """With a zoom: one row per edge, its window then its zoom. x labels only on the bottom row
+    when every row has the same spans; otherwise on each panel, since the units can differ by row.
+    Without a zoom: the two edges side by side, the size of a DC figure."""
     ncols = len(spec.spans(EDGES[0]))
+    if ncols == 1:
+        fig, row = plt.subplots(1, len(EDGES), figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
+        for i, (ax, edge) in enumerate(zip(row, EDGES, strict=True)):
+            _draw_edge(ax, spec, sim, run, edge, spec.spans(edge)[0])
+            ax.set_title(f"({'ab'[i]}) {_edge_title(spec.kind, run, edge)}", fontweight="normal")
+        handles, labels = row[0].get_legend_handles_labels()
+        order = [labels.index(spec.sim_label), labels.index(spec.measured_label)]
+        fig.legend(
+            [handles[i] for i in order], [labels[i] for i in order], loc="outside lower center", ncols=2
+        )
+        return fig, list(row)
     fig, axes = plt.subplots(
         len(EDGES),
         ncols,

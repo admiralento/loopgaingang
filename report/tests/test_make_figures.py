@@ -330,7 +330,7 @@ def transient_run(tmp_path: Path, kind: str, name: str | None = None) -> Path:
     folder = tmp_path / (name or f"20261117-174422_JAFWAK_{kind}")
     folder.mkdir()
     (folder / "meta.json").write_text(json.dumps({"test": kind, "sim": False}))
-    t = np.linspace(-20e-6, 100e-6, 121)
+    t = np.linspace(-20e-6, 100e-6, 121) if kind == "load-tran" else np.linspace(-600e-6, 5000e-6, 5601)
     if kind == "load-tran":
         edges = {"rising": {"i_from": 0.001, "i_to": 0.020}, "falling": {"i_from": 0.020, "i_to": 0.001}}
         waves = {"rising": np.where(t < 0, 1.1945, 1.1906), "falling": np.where(t < 0, 1.1905, 1.1943)}
@@ -375,7 +375,7 @@ def test_load_tran_aligns_each_edge_at_its_step_and_changes_nothing(tmp_path):
     assert np.isclose(st, 0).any()  # the 0.2 s step is t = 0
     keep = (sim.x - 0.2) * 1e6
     assert np.array_equal(up["Simulation"].get_ydata(), sim.y[np.isin(keep, st)])  # values untouched
-    mt, mv = run.edges["rising"]
+    ((mt, mv),) = run.edges["rising"]  # load-tran saves one capture per edge
     shown = (mt >= -10e-6) & (mt <= 100e-6)  # the window
     assert np.allclose(up["Measured"].get_xdata(), mt[shown] * 1e6)
     assert np.array_equal(up["Measured"].get_ydata(), mv[shown])  # vout_v, not the smoothed column
@@ -466,3 +466,68 @@ def test_transient_keys_on_a_dc_figure_are_refused(tmp_path):
     p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_edges=[0.2,0.3]\n')
     with pytest.raises(mf.ReportInputError, match="transient figures only"):
         mf.load_manifest(p)
+
+
+def test_header_with_a_list_valued_parameter(tmp_path):
+    """Cadence lists several model files in one modelFiles= value, separated by commas."""
+    head = "/vout (modelFiles=a.scs:tt,a.scs:tt_m,temperature=27)"
+    c = mf.read_sim_csv(sim_csv(tmp_path, f'"{head} X","{head} Y"\n0,1\n1,2\n'))
+    assert c.params == {"modelFiles": "a.scs:tt,a.scs:tt_m", "temperature": "27"}
+
+
+def test_header_parameter_without_a_name_is_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match="name=value"):
+        mf.read_sim_csv(
+            sim_csv(tmp_path, '"/vout (tt,temperature=27) X","/vout (tt,temperature=27) Y"\n0,1\n1,2\n')
+        )
+
+
+def test_transient_without_zoom_puts_the_edges_side_by_side(tmp_path):
+    s = tspec(tmp_path)
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    a, b = fig.axes
+    assert tuple(fig.get_size_inches()) == (mf.WIDTH_IN, mf.HEIGHT_IN)  # as a DC figure
+    assert a.get_title(loc="left").startswith("(a) Load step up") and b.get_title(loc="left").startswith(
+        "(b) Load step down"
+    )
+    assert a.get_xlabel() and b.get_xlabel()
+
+
+def test_line_tran_uses_the_long_capture_where_the_fast_one_is_too_short(tmp_path):
+    folder = transient_run(tmp_path, "line-tran")
+    summary = json.loads((folder / "summary.json").read_text())
+    summary["edges"] = {
+        "rising": {"vin_from": 1.75, "vin_to": 1.85},
+        "falling": {"vin_from": 1.85, "vin_to": 1.75},
+    }
+    (folder / "summary.json").write_text(json.dumps(summary))
+    for edge, (lo, hi) in {"rising": (1.1888, 1.1933), "falling": (1.1933, 1.1888)}.items():
+        t = np.linspace(-1e-3, 19e-3, 2001)
+        rows = ["t_s,vout_v"] + [f"{a!r},{(lo if a < 0 else hi)!r}" for a in t.tolist()]
+        (folder / f"waveform_long_{edge}.csv").write_text("\n".join(rows) + "\n")
+    run = mf.read_run(folder, "line-tran")
+    assert len(run.edges["rising"]) == 2
+    fast, long = run.edges["rising"]
+    s = mf.FigureSpec(
+        name="lt",
+        kind="line-tran",
+        sim=tmp_path / "x.csv",
+        measured=folder,
+        sim_edges=(0.2, 0.3),
+        window_us=(-1000, 5000),
+    )
+    assert mf.capture_for(s, run, "rising", (-1000, 5000))[0] is long[0]
+    assert mf.capture_for(s, run, "rising", (-10, 50))[0] is fast[0]  # the finer one when it covers the span
+    with pytest.raises(mf.ReportInputError, match="no measured rising capture covers"):
+        mf.capture_for(s, run, "rising", (-2000, 5000))
+
+
+def test_line_tran_edges_swapped_are_refused():
+    """On the committed line_tran pair: VIN up must raise VOUT, so swapped edge times are refused."""
+    (s,) = [f for f in mf.load_manifest(mf.DEFAULT_MANIFEST) if f.name == "line_tran"]
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    mf.check_pair(s, sim, run)
+    swapped = s.model_copy(update={"sim_edges": (s.sim_edges[1], s.sim_edges[0])})
+    with pytest.raises(mf.ReportInputError, match="swapped"):
+        mf.check_pair(swapped, sim, run)
