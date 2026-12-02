@@ -941,3 +941,15 @@ def test_line_tran_sim_at_another_load_is_refused(tmp_path):
         else:
             with pytest.raises(mf.ReportInputError, match="sim is at 1 mA but"):
                 mf.check_pair(s, sim, run)
+
+
+def test_every_own_axis_figure_has_a_shared_twin_with_the_same_settings():
+    """The two versions of a figure differ only in the axis: same data, spans, labels, title."""
+    specs = {s.name: s for s in mf.load_manifest(mf.DEFAULT_MANIFEST)}
+    own = [s for s in specs.values() if s.sim_axis == "own"]
+    assert own
+    for s in own:
+        shared = specs.get(s.name.removesuffix(mf.OWN_AXIS_SUFFIX))
+        assert shared is not None and shared.sim_axis == "shared", s.name
+        skip = {"name", "sim_axis", "vout_range"}
+        assert s.model_dump(exclude=skip) == shared.model_dump(exclude=skip), s.name
