@@ -46,17 +46,17 @@ The script writes every time point Spectre saved, at full precision, and doesn't
 
 ## Same model library for every sim
 
-Every `uv run poe report-figures` prints which model library each sim's header records, grouped:
+Every `uv run poe report-figures` prints which model library each sim's header records, grouped. Two libraries would look like this (as the early hand exports did, before the re-export):
 
 ```
 sim model libraries:
   tsmc180.scs: TT
-    load_reg.csv, load_tran_and_en.csv
+    load_reg.csv
   cr018gpii_v1d0.scs: tt, tt_m, tt_3m, ... (33 sections)
     line_tran.csv, temp.csv
 ```
 
-`same_models = true` at the top of `figures.toml` makes a mismatch, or a sim that records no library, an error: nothing is drawn. Turn it on once every sim has been re-exported.
+`same_models = true` at the top of `figures.toml` (it is on) makes a mismatch, or a sim that records no library, an error: nothing is drawn.
 
 To get one library across the board in Cadence, put the model files in one place that every test uses. In ADE Assembler, that's a corner with the model files (file and section) set, enabled for every test, rather than each test's own model library setup. A test whose own setup differs then still runs on the corner's models.
 
@@ -64,7 +64,7 @@ To get one library across the board in Cadence, put the model files in one place
 
 1. **Export the sim from Cadence** into `sim_results/`, with `cadence/export_sims.ocn` or by hand. Each signal needs an X and a Y column, `<signal> (<params>) X` and `<signal> (<params>) Y`, like `/vout (iload=0.001) X,/vout (iload=0.001) Y`.
    - **Units:** X in A (load-reg), V (line-reg), °C (temp-curve) or s (load-tran, line-tran, enable-startup), Y in V.
-   - **Transients:** one export can hold several events (`load_tran_and_en.csv` has the load steps and the enable). `sim_edges` picks the two edges a figure uses.
+   - **Transients:** one export can hold several events (`load_tran.csv` has the load steps and the enable). `sim_edges` picks the two edges a figure uses.
 2. **Pick the measured run** in `char_results/`. It must be valid: not `_INVALID`, `_SIM` or `_PARTIAL`, and `"valid": true` in `summary.json`.
 3. **Add a `[[figure]]` to `figures.toml`.** The keys are listed at the top of that file.
 4. **Run `uv run poe report-figures`,** then commit `figures/`.
