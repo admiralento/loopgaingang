@@ -145,13 +145,13 @@ def test_missing_run_files(tmp_path):
 def test_sim_at_another_load_is_refused(tmp_path):
     s = spec(tmp_path, measured=run_folder(tmp_path, name="r20", i_load=0.020))
     with pytest.raises(mf.ReportInputError, match=r"sim is at 1 mA but r20 at 20\.00 mA"):
-        mf.check_pair(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
+        mf.check_pair(s, mf.read_sim_csv(s.sim), mf.read_run_for(s))
 
 
 def test_load_reg_sim_must_be_in_amps(tmp_path):
     s = spec(tmp_path, "load-reg", sim=sim_csv(tmp_path, "/vout X,/vout Y\n1,1.2\n20,1.19\n", "ma.csv"))
     with pytest.raises(mf.ReportInputError, match="load current in A"):
-        mf.check_pair(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
+        mf.check_pair(s, mf.read_sim_csv(s.sim), mf.read_run_for(s))
 
 
 # --- Manifest --------------------------------------------------------------------------------
@@ -199,7 +199,7 @@ def _data_lines(ax):
 
 def test_figure_plots_both_curves_as_they_are(tmp_path):
     s = spec(tmp_path)
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
     fig = mf.make_figure(s, sim, run)
     (ax,) = fig.axes
     lines = _data_lines(ax)
@@ -215,7 +215,7 @@ def test_figure_plots_both_curves_as_they_are(tmp_path):
 
 def test_load_reg_x_axis_in_ma(tmp_path):
     s = spec(tmp_path, "load-reg")
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
     (ax,) = mf.make_figure(s, sim, run).axes
     lines = _data_lines(ax)
     assert np.allclose(lines["Simulation"].get_xdata(), sim.x * 1e3)
@@ -225,7 +225,7 @@ def test_load_reg_x_axis_in_ma(tmp_path):
 
 def test_zoom_panel_shows_only_its_range(tmp_path):
     s = spec(tmp_path, zoom_x=(1.75, 1.9))
-    fig = mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
+    fig = mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run_for(s))
     full, zoom = fig.axes
     assert len(_data_lines(full)["Measured"].get_xdata()) == 3
     assert _data_lines(zoom)["Measured"].get_xdata().tolist() == [1.8, 1.9]
@@ -236,12 +236,12 @@ def test_zoom_panel_shows_only_its_range(tmp_path):
 def test_zoom_with_no_data_is_refused(tmp_path):
     s = spec(tmp_path, zoom_x=(2.5, 3.0))
     with pytest.raises(mf.ReportInputError, match="holds no"):
-        mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
+        mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run_for(s))
 
 
 def test_vout_range_sets_the_axis_and_never_cuts_data(tmp_path):
     s = spec(tmp_path, vout_range=(1.0, 1.3))
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
     assert mf.make_figure(s, sim, run).axes[0].get_ylim() == (1.0, 1.3)
     narrow = s.model_copy(update={"vout_range": (1.195, 1.3)})  # the run's 1.19 V point is below it
     with pytest.raises(mf.ReportInputError, match="cut off"):
@@ -363,7 +363,7 @@ def tspec(tmp_path: Path, kind: str = "load-tran", **kw) -> mf.FigureSpec:
 
 
 def _load(s):
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
     mf.check_pair(s, sim, run)
     return sim, run
 
@@ -529,7 +529,7 @@ def test_line_tran_uses_the_long_capture_where_the_fast_one_is_too_short(tmp_pat
 def test_line_tran_edges_swapped_are_refused():
     """On the committed line_tran pair: VIN up must raise VOUT, so swapped edge times are refused."""
     (s,) = [f for f in mf.load_manifest(mf.DEFAULT_MANIFEST) if f.name == "line_tran"]
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
     mf.check_pair(s, sim, run)
     swapped = s.model_copy(update={"sim_edges": (s.sim_edges[1], s.sim_edges[0])})
     with pytest.raises(mf.ReportInputError, match="swapped"):
@@ -592,7 +592,7 @@ def test_both_name_clashing_with_another_figure_is_refused(tmp_path):
 
 def test_dc_own_axis_aligns_on_the_mean_difference_and_keeps_the_values(tmp_path):
     s = spec(tmp_path, sim_axis="own")
-    sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_for(s), mf.read_run_for(s)
     fig = mf.make_figure(s, sim, run)
     ax, twin = fig.axes
     (meas,) = ax.get_lines()
@@ -611,7 +611,7 @@ def test_dc_own_axis_with_no_overlap_is_refused(tmp_path):
     far = sim_csv(tmp_path, "/vout X,/vout Y\n2.5,1.2\n2.6,1.21\n", "far.csv")  # VIN beyond the run's
     s = spec(tmp_path, sim=far, sim_axis="own")
     with pytest.raises(mf.ReportInputError, match="no measured point inside"):
-        mf.make_figure(s, mf.read_sim_for(s), mf.read_run(s.measured, s.kind))
+        mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s))
 
 
 def test_only_a_both_figures_base_name_selects_both(tmp_path):
@@ -788,7 +788,7 @@ def temp_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
 
 def test_temp_curve_plots_vout_against_the_measured_temperature(tmp_path):
     s = temp_spec(tmp_path, zoom_x=(10, 65))
-    sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+    sim, run = mf.read_sim_for(s), mf.read_run_for(s)
     mf.check_pair(s, sim, run)
     assert run.x.tolist() == [13.1, 25.1, 40.1, 60.1]  # temp_c (the bin's mean), sorted
     fig = mf.make_figure(s, sim, run)
@@ -810,7 +810,7 @@ def test_temp_sim_must_be_in_celsius(tmp_path):
     kelvin = '"vout_vs_temp X","vout_vs_temp Y"\n248.15,1.2075\n298.15,1.2051\n398.15,1.1970\n'  # K, not °C
     s = temp_spec(tmp_path, sim=sim_csv(tmp_path, kelvin, "k.csv"))
     with pytest.raises(mf.ReportInputError, match="°C"):
-        mf.check_pair(s, mf.read_sim_for(s), mf.read_run(s.measured, s.kind))
+        mf.check_pair(s, mf.read_sim_for(s), mf.read_run_for(s))
 
 
 def test_temp_run_without_its_curve_is_refused(tmp_path):
@@ -871,7 +871,7 @@ def test_own_axis_labels_stay_off_the_curves_on_the_committed_figures():
     for s in mf.load_manifest(mf.DEFAULT_MANIFEST):
         if s.sim_axis != "own":
             continue
-        sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+        sim, run = mf.read_sim_for(s), mf.read_run_for(s)
         fig = mf.make_figure(s, sim, run)
         assert not _label_hits(fig), (s.name, _label_hits(fig))
 
@@ -884,4 +884,60 @@ def test_reads_a_swept_member_as_export_sims_ocn_writes_it(tmp_path):
     assert sim.params["iload"] == "0.001"
     assert mf.sim_models(sim) == frozenset({"cr018gpii_v1d0.scs:tt", "cr018gpii_v1d0.scs:tt_m"})
     s = spec(tmp_path, sim=p)  # the line-reg load check uses iload against the run's 1 mA
-    mf.check_pair(s, sim, mf.read_run(s.measured, s.kind))
+    mf.check_pair(s, sim, mf.read_run_for(s))
+
+
+# --- VREF against temperature, and the line-tran load check ------------------------------------
+def test_temp_curve_can_compare_vref_with_the_dmm_reading(tmp_path):
+    head = "/vref (iload=0.001)"
+    sim_file = sim_csv(
+        tmp_path, f'"{head} X","{head} Y"\n-25,1.2072\n25,1.2050\n75,1.2010\n125,1.1965\n', "vref.csv"
+    )
+    s = temp_spec(tmp_path, sim=sim_file, sim_signal="/vref", measured_signal="vref")
+    sim, run = mf.read_sim_for(s), mf.read_run_for(s)
+    with (s.measured / "curve.csv").open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    by_t = {float(r["temp_c"]): float(r["vref_v"]) for r in rows}
+    assert run.vout.tolist() == [by_t[t] for t in run.x.tolist()]  # vref_v, not vout_v
+    fig = mf.make_figure(s, sim, run)
+    assert all("V_{REF}" in ax.get_ylabel() for ax in fig.axes)
+    assert not any("V_{OUT}" in ax.get_ylabel() for ax in fig.axes)
+
+
+def test_vref_is_for_temp_curve_figures_only(tmp_path):
+    p = tmp_path / "figures.toml"
+    p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nmeasured_signal="vref"\n')
+    with pytest.raises(mf.ReportInputError, match="temp-curve"):
+        mf.load_manifest(p)
+
+
+def test_line_tran_sim_at_another_load_is_refused(tmp_path):
+    folder = transient_run(tmp_path, "line-tran")
+    summary = json.loads((folder / "summary.json").read_text())
+    summary["i_load_a"] = 0.0183
+    summary["edges"] = {
+        "rising": {"vin_from": 1.75, "vin_to": 1.85},
+        "falling": {"vin_from": 1.85, "vin_to": 1.75},
+    }
+    (folder / "summary.json").write_text(json.dumps(summary))
+    tm = np.linspace(-20e-6, 100e-6, 121)  # VOUT steps up on VIN up, down on VIN down
+    for edge, (lo, hi) in {"rising": (1.1888, 1.1933), "falling": (1.1933, 1.1888)}.items():
+        rows = ["t_s,vout_v"] + [f"{a!r},{(lo if a < 0 else hi)!r}" for a in tm.tolist()]
+        (folder / f"waveform_{edge}.csv").write_text("\n".join(rows) + "\n")
+    s = mf.FigureSpec(
+        name="lt",
+        kind="line-tran",
+        sim=tmp_path / "x.csv",
+        measured=folder,
+        sim_edges=(0.2, 0.3),
+        window_us=(-10, 100),
+    )
+    run = mf.read_run_for(s)
+    t = np.array([0.0, 0.1, 0.2, 0.2001, 0.3, 0.3001, 0.4])
+    for iload, ok in (("0.0183", True), ("0.001", False)):
+        sim = mf.SimCurve("/vout", {"iload": iload}, t, np.where((t > 0.2) & (t <= 0.3), 1.1933, 1.1888))
+        if ok:
+            mf.check_pair(s, sim, run)
+        else:
+            with pytest.raises(mf.ReportInputError, match="sim is at 1 mA but"):
+                mf.check_pair(s, sim, run)

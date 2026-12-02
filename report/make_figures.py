@@ -87,6 +87,7 @@ STYLE = {
 }
 
 VOUT_LABEL = r"$V_{OUT}$ (V)"
+QUANTITY_TEX = {"vout": r"$V_{OUT}$", "vref": r"$V_{REF}$"}
 X_LABELS: dict[str, str] = {
     "load-reg": r"$I_{LOAD}$ (mA)",
     "line-reg": r"$V_{IN}$ (V)",
@@ -127,7 +128,11 @@ class FigureSpec(BaseModel):
     kind: Kind
     title: str = ""
     sim: Path
-    sim_signal: str = Field("/vout", description="which signal of the sim export to plot (its VOUT)")
+    sim_signal: str = Field("/vout", description="which signal of the sim export to plot")
+    measured_signal: Literal["vout", "vref"] = Field(
+        "vout",
+        description="the measured quantity: VOUT, or (temp-curve) VREF, the DMM's reading at TP3",
+    )
     measured: Path
     sim_label: str = "Simulation"
     measured_label: str = "Measured"
@@ -176,6 +181,10 @@ class FigureSpec(BaseModel):
             lo, hi = self.zoom_x
             if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
                 raise ValueError(f"zoom_x must be [low, high] with low < high, got {self.zoom_x}")
+        if self.measured_signal == "vref" and self.kind != "temp-curve":
+            raise ValueError(
+                "measured_signal = 'vref' is for temp-curve figures only (the run that reads VREF)"
+            )
         if self.vout_range is not None and not self.vout_range[0] < self.vout_range[1]:
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
         transient = self.kind in TRANSIENT_KINDS
@@ -414,8 +423,12 @@ def _read_json(path: Path) -> dict:
         raise ReportInputError(f"{path}: not valid JSON ({e})") from e
 
 
-def read_run(folder: Path, kind: Kind) -> MeasuredRun:
-    """Load a saved run for `kind`. Refuses invalid, partial and simulated runs, and other tests."""
+def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
+    """Load a saved run for `kind`. Refuses invalid, partial and simulated runs, and other tests.
+
+    quantity: the measured column, "vout" (vout_v) or "vref" (vref_v, temp-curve only). The run's
+    values land in MeasuredRun.vout either way.
+    """
     if not folder.is_dir():
         raise ReportInputError(f"no run folder at {folder}")
     for tag in ("_SIM", "_INVALID", "_PARTIAL"):
@@ -431,6 +444,7 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
     if kind in TRANSIENT_KINDS:
         return _read_transient(folder, kind, summary)
     data_file, xcol = _DC_DATA[kind]
+    ycol = f"{quantity}_v"
     try:
         with (folder / data_file).open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
@@ -438,15 +452,20 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
         raise ReportInputError(f"missing {data_file} in {folder}") from e
     try:
         x = np.array([float(r[xcol]) for r in rows])
-        v = np.array([float(r["vout_v"]) for r in rows])
+        v = np.array([float(r[ycol]) for r in rows])
     except (KeyError, TypeError, ValueError) as e:
         raise ReportInputError(
-            f"{folder.name}/{data_file}: needs numeric {xcol} and vout_v columns ({e})"
+            f"{folder.name}/{data_file}: needs numeric {xcol} and {ycol} columns ({e})"
         ) from e
     if len(x) < 2 or not (np.all(np.isfinite(x)) and np.all(np.isfinite(v))):
         raise ReportInputError(f"{folder.name}/{data_file}: needs at least two finite points")
     order = np.argsort(x, kind="stable")
     return MeasuredRun(folder, kind, summary, x[order], v[order], meta)
+
+
+def read_run_for(spec: FigureSpec) -> MeasuredRun:
+    """The figure's measured run, with its measured_signal."""
+    return read_run(spec.measured, spec.kind, spec.measured_signal)
 
 
 def _read_capture(folder: Path, name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -563,6 +582,8 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     """Refuse pairs that don't describe the same conditions (as far as the files say)."""
     if spec.kind in TRANSIENT_KINDS:
         _check_transient(spec, sim, run)
+        if spec.kind == "line-tran":
+            _check_iload(spec, sim, run)
     elif spec.kind == "temp-curve":
         if sim.x.min() < -100 or sim.x.max() > 250:
             raise ReportInputError(
@@ -578,18 +599,25 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
             raise ReportInputError(
                 f"{spec.sim.name}: X should be VIN in V, got {sim.x.min():g} to {sim.x.max():g}"
             )
-        iload = sim.params.get("iload")
-        measured_i = run.summary.get("i_load_a")
-        if iload is not None and measured_i is not None:
-            try:
-                sim_i = float(iload)
-            except ValueError as e:
-                raise ReportInputError(f"{spec.sim.name}: iload={iload!r} isn't a number") from e
-            if not math.isclose(sim_i, float(measured_i), rel_tol=0.1):
-                raise ReportInputError(
-                    f"{spec.name}: the sim is at {sim_i * 1e3:g} mA but {run.folder.name} at "
-                    f"{float(measured_i) * 1e3:.2f} mA"
-                )
+        _check_iload(spec, sim, run)
+
+
+def _check_iload(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+    """line-reg / line-tran: the sim's iload (from its header) within 10 % of the run's load, when
+    both record one."""
+    iload = sim.params.get("iload")
+    measured_i = run.summary.get("i_load_a")
+    if iload is None or measured_i is None:
+        return
+    try:
+        sim_i = float(iload)
+    except ValueError as e:
+        raise ReportInputError(f"{spec.sim.name}: iload={iload!r} isn't a number") from e
+    if not math.isclose(sim_i, float(measured_i), rel_tol=0.1):
+        raise ReportInputError(
+            f"{spec.name}: the sim is at {sim_i * 1e3:g} mA but {run.folder.name} at "
+            f"{float(measured_i) * 1e3:.2f} mA"
+        )
 
 
 # --- Drawing -----------------------------------------------------------------------------------
@@ -663,7 +691,7 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     if spec.sim_axis == "shared":
         ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
-        ax.set_ylabel(VOUT_LABEL)
+        ax.set_ylabel(f"{QUANTITY_TEX[spec.measured_signal]} (V)")
         return
     d = _edge_offset(spec, sim, run, edge)
     _own_axis(
@@ -732,8 +760,9 @@ def _own_axis(ax, spec: FigureSpec, d: float, *, measured, sim_line, sim_shown, 
     twin.grid(False)
     twin.spines["right"].set_visible(True)
     twin.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
-    ax.set_ylabel(r"$V_{OUT}$, measured (V)", color=MEASURED_COLOR)
-    twin.set_ylabel(r"$V_{OUT}$, simulation (V)", color=SIM_COLOR)
+    q = QUANTITY_TEX[spec.measured_signal]
+    ax.set_ylabel(f"{q}, measured (V)", color=MEASURED_COLOR)
+    twin.set_ylabel(f"{q}, simulation (V)", color=SIM_COLOR)
     ax.tick_params(axis="y", labelcolor=MEASURED_COLOR)
     twin.tick_params(axis="y", labelcolor=SIM_COLOR)
     ax.text(
@@ -830,7 +859,7 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         xspan = ax.get_xlim()
         _own_axis(ax, spec, d, measured=(mx, my), sim_line=(sx, sy), sim_shown=(sx, sy), xspan=xspan)
         return
-    ax.set_ylabel(VOUT_LABEL)
+    ax.set_ylabel(f"{QUANTITY_TEX[spec.measured_signal]} (V)")
     if spec.kind != "temp-curve":  # temp-curve: the curves cross the whole panel; legend under it
         ax.legend(loc="best")
 
@@ -927,7 +956,7 @@ def build(
     """
     loaded = []
     for spec in specs:
-        sim, run = read_sim_for(spec), read_run(spec.measured, spec.kind)
+        sim, run = read_sim_for(spec), read_run_for(spec)
         check_pair(spec, sim, run)
         loaded.append((spec, sim, run))
     report, same = model_report([(spec, sim) for spec, sim, _ in loaded])

@@ -110,10 +110,12 @@ sim_axis = "own"
 [[figure]]
 name = "temp"
 kind = "temp-curve"
-title = "VOUT against temperature"
+title = "VREF against temperature"
 sim = "../sim_results/temp.csv"
+sim_signal = "/vref"
+measured_signal = "vref"           # the DMM at TP3 (10 GΩ); the run's VOUT is the AD2's
 measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and hot runs joined
 sim_label = "Simulation (tt)"
-measured_label = "Measured (JAFWAK, TMP235 on the board)"
+measured_label = "Measured (JAFWAK, DMM at TP3; TMP235 temperature)"
 zoom_x = [10, 65]              # the measured range, 13 to 60 °C
 sim_axis = "both"
