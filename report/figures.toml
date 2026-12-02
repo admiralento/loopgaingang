@@ -30,13 +30,16 @@
 # same_models (top of the file): true refuses to draw unless every sim's header records the same
 # model library. Every run prints which library each sim used either way.
 
+# Every sim is from the one maestro setup (Interactive.256): refuse anything else.
+same_models = true
+
 [[figure]]
 name = "load_reg"
 kind = "load-reg"
 title = "Load regulation"
 sim = "../sim_results/load_reg.csv"
 measured = "../char_results/20261117-171305_JAFWAK_load-reg"
-sim_label = "Simulation (TT)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 sim_axis = "both"
 
@@ -44,9 +47,9 @@ sim_axis = "both"
 name = "line_reg_1mA"
 kind = "line-reg"
 title = "Line regulation"
-sim = "../sim_results/line_reg_1mA.csv"
+sim = "../sim_results/line_reg_iload_0.001.csv"   # iload = 1 mA, from export_sims.ocn
 measured = "../char_results/20261117-181032_JAFWAK_line-reg"
-sim_label = "Simulation (TT)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
 sim_axis = "both"
@@ -55,9 +58,9 @@ sim_axis = "both"
 name = "load_tran"
 kind = "load-tran"
 title = "Load transient"
-sim = "../sim_results/load_tran_and_en.csv"   # 0.202 s / 0.207 s load steps; the enable after 0.30 s isn't used
+sim = "../sim_results/load_tran.csv"   # 0.202 s / 0.207 s load steps; the enable after 0.30 s isn't used
 measured = "../char_results/20261117-174422_JAFWAK_load-tran"
-sim_label = "Simulation (TT, 27 °C)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 64 averages)"
 sim_edges = [0.202, 0.207]
 window_us = [-10, 100]
@@ -68,9 +71,9 @@ sim_axis = "both"
 name = "enable"
 kind = "enable-startup"
 title = "Enable"
-sim = "../sim_results/load_tran_and_en.csv"   # enable on at 0.50 s, off at 0.30 s (0.65 s is the same)
+sim = "../sim_results/load_tran.csv"   # enable on at 0.50 s, off at 0.30 s (0.65 s is the same)
 measured = "../char_results/20261114-124405_JAFWAK_enable-startup"
-sim_label = "Simulation (TT, 27 °C)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 8 averages)"
 sim_edges = [0.500, 0.300]
 window_us = [-450, 4450]                                    # within the measured capture (-499.6 to 4497 µs)
@@ -83,7 +86,7 @@ kind = "line-tran"
 title = "Line transient"
 sim = "../sim_results/line_tran.csv"   # VIN square, 6.5 µs edges, 15 ms period; the enable after 0.30 s isn't used
 measured = "../char_results/20261119-183852_JAFWAK_line-tran"
-sim_label = "Simulation (tt, 27 °C)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 16 averages)"
 sim_edges = [0.202, 0.2070065]   # each edge's start: the fall begins after the 6.5 µs rise and the 5 ms width
 window_us = [-1000, 5000]        # to the sim's next edge, 5 ms later (the measured long capture)
@@ -97,7 +100,7 @@ kind = "line-tran"
 title = "Line transient"
 sim = "../sim_results/line_tran.csv"
 measured = "../char_results/20261119-183852_JAFWAK_line-tran"
-sim_label = "Simulation (tt, 27 °C)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 16 averages)"
 sim_edges = [0.202, 0.2070065]
 window_us = [-1000, 5000]
@@ -109,7 +112,6 @@ name = "temp"
 kind = "temp-curve"
 title = "VOUT against temperature"
 sim = "../sim_results/temp.csv"
-sim_signal = "vout_vs_temp"    # the sim's VOUT, as named in its export
 measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and hot runs joined
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, TMP235 on the board)"

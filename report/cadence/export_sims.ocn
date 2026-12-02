@@ -27,7 +27,7 @@
 
 ;; --- Edit these ---------------------------------------------------------------------------
 exportOutDir = "~/sim_results"  ; folder for the CSVs (created if missing; ~ is your home)
-exportListOnly = t              ; t: list analyses and signals only; nil: write the CSVs
+exportListOnly = nil            ; t: list analyses and signals only; nil: write the CSVs
 
 ;; list(name psfDir analysis signals)
 ;;   name      CSV file name without .csv: what report/figures.toml's `sim` points at
@@ -35,8 +35,8 @@ exportListOnly = t              ; t: list analyses and signals only; nil: write 
 ;;   analysis  'tran or 'dc
 ;;   signals   net names, e.g. "/vout", or a terminal current as "I:/V0/PLUS"
 exportJobs = list(
-  list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Line_tran/psf"  'tran  list("/vout"))
-  list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Load_tran/psf"  'tran  list("/vout"))
+  list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Line_tran/psf"  'tran  list("/vout" "/vcc"))
+  list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Load_tran/psf"  'tran  list("/vout" "/vcc" "I:/I72/PLUS"))
   list("line_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Line_reg/psf"   'dc    list("/vout"))
   list("load_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Load_reg/psf"   'dc    list("/vout"))
   list("temp"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.256/psf/Temp_stab/psf"   'dc    list("/vout"))

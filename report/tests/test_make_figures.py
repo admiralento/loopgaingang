@@ -73,7 +73,7 @@ def test_reads_a_cadence_export(tmp_path):
 
 
 def test_reads_the_files_in_sim_results():
-    for name in ("load_reg.csv", "line_reg_1mA.csv", "line_reg_20mA.csv", "load_tran_and_en.csv"):
+    for name in ("load_reg.csv", "line_reg_iload_0.001.csv", "load_tran.csv", "line_tran.csv", "temp.csv"):
         c = mf.read_sim_csv(REPO / "sim_results" / name)
         assert c.signal == "/vout" and len(c.x) > 30
 
