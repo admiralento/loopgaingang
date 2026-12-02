@@ -34,7 +34,7 @@ Regenerating with unchanged inputs gives byte-identical PDFs, so only real chang
 2. **Set `exportJobs`** at the top of the script: for each CSV, its name, its psf folder, the analysis (`'tran` or `'dc`) and the signals.
 3. **List first.** With `exportListOnly = t`, load it in the Virtuoso CIW (`load("/path/to/export_sims.ocn")`). For each job it prints the analyses in that folder and every saved signal. Copy the VIN, EN and load-current names from there into `signals`. A terminal current is written as `"I:/V0/PLUS"`.
 4. **Export.** Set `exportListOnly = nil` and load it again. It writes `<exportOutDir>/<name>.csv`.
-5. **Copy the CSVs into `sim_results/`.** For example, from the laptop: `scp 'server:<exportOutDir>/*.csv' sim_results/`.
+5. **Copy the CSVs into `sim_results/`.** They're written to `~/sim_results/` on the server (`exportOutDir`). For example, from the laptop: `scp 'server:~/sim_results/*.csv' sim_results/`.
 
 Each CSV has an X and a Y column per signal, the same layout as Cadence's own "Export CSV". `make_figures.py` plots the figure's `sim_signal` (`/vout` by default), so extra signals in the file don't change the figure.
 
