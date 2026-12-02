@@ -49,19 +49,6 @@ measured = "../char_results/20261117-181032_JAFWAK_line-reg"
 sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
-vout_range = [0.75, 1.25]
-sim_axis = "both"
-
-[[figure]]
-name = "line_reg_20mA"
-kind = "line-reg"
-title = "Line regulation"
-sim = "../sim_results/line_reg_20mA.csv"
-measured = "../char_results/20261117-175623_JAFWAK_line-reg"
-sim_label = "Simulation (TT)"
-measured_label = "Measured (JAFWAK)"
-zoom_x = [1.7, 1.9]
-vout_range = [0.75, 1.25]
 sim_axis = "both"
 
 [[figure]]

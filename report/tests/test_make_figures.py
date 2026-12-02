@@ -157,7 +157,7 @@ def test_load_reg_sim_must_be_in_amps(tmp_path):
 # --- Manifest --------------------------------------------------------------------------------
 def test_the_committed_manifest_is_valid_and_its_files_exist():
     specs = mf.load_manifest(mf.DEFAULT_MANIFEST)
-    assert {s.name for s in specs} >= {"load_reg", "line_reg_1mA", "line_reg_20mA", "load_tran", "enable"}
+    assert {s.name for s in specs} >= {"load_reg", "line_reg_1mA", "load_tran", "enable"}
     for s in specs:
         assert s.sim.is_file(), s.sim
         assert s.measured.is_dir(), s.measured
