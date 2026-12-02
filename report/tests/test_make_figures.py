@@ -739,7 +739,9 @@ def test_export_script_header_format_matches_the_parser():
     """Guard against the .ocn and the parser drifting apart: "<sig> (modelFiles=...) X", "... Y", %.15g."""
     ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
     assert r'sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)' in ocn
-    assert r'sprintf(nil " (modelFiles=%s)" buildString(models ","))' in ocn
+    assert r'strcat("modelFiles=" buildString(models ","))' in ocn
+    assert r'sprintf(nil "%s=%g" sweep value)' in ocn  # a swept parameter, as maestro writes it
+    assert "numberp(x) && numberp(y)" in ocn  # a waveform object where a number belongs is refused
     assert '"%.15g,%.15g"' in ocn
 
 
@@ -872,3 +874,14 @@ def test_own_axis_labels_stay_off_the_curves_on_the_committed_figures():
         sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
         fig = mf.make_figure(s, sim, run)
         assert not _label_hits(fig), (s.name, _label_hits(fig))
+
+
+def test_reads_a_swept_member_as_export_sims_ocn_writes_it(tmp_path):
+    """One member of a maestro sweep: the swept parameter, then the model files (a list value)."""
+    head = "/vout (iload=0.001,modelFiles=cr018gpii_v1d0.scs:tt,cr018gpii_v1d0.scs:tt_m)"
+    p = sim_csv(tmp_path, f'"{head} X","{head} Y"\n1.7,1.199\n1.8,1.2038\n1.9,1.2085\n')
+    sim = mf.read_sim_csv(p)
+    assert sim.params["iload"] == "0.001"
+    assert mf.sim_models(sim) == frozenset({"cr018gpii_v1d0.scs:tt", "cr018gpii_v1d0.scs:tt_m"})
+    s = spec(tmp_path, sim=p)  # the line-reg load check uses iload against the run's 1 mA
+    mf.check_pair(s, sim, mf.read_run(s.measured, s.kind))

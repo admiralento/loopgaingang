@@ -19,6 +19,11 @@
 ;; Values are written as Spectre saved them (every time point, full precision). Nothing is
 ;; resampled or interpolated: a smoother curve needs a finer maxstep / strobeperiod in the sim.
 ;; Every signal of one job must come from one analysis, so they share the same time points.
+;;
+;; Swept parameters: when maestro sweeps a parameter (e.g. iload), each signal is a family, one
+;; waveform per value. The script writes one CSV per value, with the parameter in the header
+;; ("/vout (iload=0.001,modelFiles=...) X"): <name>.csv if there is one value, else
+;; <name>_<parameter>_<value>.csv. Two or more nested sweeps are refused.
 
 ;; --- Edit these ---------------------------------------------------------------------------
 exportOutDir = "~/sim_results"  ; folder for the CSVs (created if missing; ~ is your home)
@@ -64,14 +69,54 @@ procedure(exportModels(psfDir)
 )
 
 procedure(exportRow(xvecs yvecs k)
-  ;; One CSV line: x,y for every signal at time point k.
+  ;; One CSV line: x,y for every signal at point k. Anything that isn't a number is an error.
   buildString(
-    mapcar(lambda((xv yv) sprintf(nil "%.15g,%.15g" drGetElem(xv k) drGetElem(yv k))) xvecs yvecs)
+    mapcar(lambda((xv yv)
+        let((x y)
+          x = drGetElem(xv k)
+          y = drGetElem(yv k)
+          unless(numberp(x) && numberp(y)
+            error("point %d isn't a number (%L, %L): a sweep the script doesn't handle?\n" k x y))
+          sprintf(nil "%.15g,%.15g" x y)))
+      xvecs yvecs)
     ",")
 )
 
+procedure(exportIsFamily(w)
+  ;; t when w is a family: its Y values are themselves waveforms (one per swept value).
+  let((yv)
+    yv = drGetWaveformYVec(w)
+    drVectorLength(yv) > 0 && drIsWaveform(drGetElem(yv 0)))
+)
+
+procedure(exportSweepName(w)
+  ;; The family's swept parameter, or "sweep" if OCEAN can't say.
+  let((names)
+    names = car(errset(sweepNames(w)))
+    if(stringp(car(names)) car(names) "sweep"))
+)
+
+procedure(exportWrite(name path waves signals params)
+  ;; One CSV: plain waveforms (one per signal, sharing their x values), header params given.
+  let((xvecs yvecs n port)
+    xvecs = mapcar('drGetWaveformXVec waves)
+    yvecs = mapcar('drGetWaveformYVec waves)
+    n = drVectorLength(car(xvecs))
+    foreach(xv xvecs
+      unless(drVectorLength(xv) == n
+        error("%s: the signals have different time points; export them from one analysis\n" name)))
+    port = outfile(path "w")
+    unless(port error("%s: can't write %s\n" name path))
+    fprintf(port "%s\n"
+      buildString(mapcar(lambda((s) sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)) signals) ","))
+    for(k 0 (n - 1)
+      fprintf(port "%s\n" exportRow(xvecs yvecs k)))
+    close(port)
+    printf("wrote %s: %d points, %d signals\n" path n length(signals)))
+)
+
 procedure(exportJob(job)
-  let((name dir analysis signals waves xvecs yvecs n path port models params outDir)
+  let((name dir analysis signals waves models outDir modelsParam sweep values count k value members params path)
     name = nth(0 job)
     dir = nth(1 job)
     analysis = nth(2 job)
@@ -92,27 +137,35 @@ procedure(exportJob(job)
               unless(w error("%s: no signal %s in %s (see exportListOnly)\n" name s dir))
               w))
           signals)
-        xvecs = mapcar('drGetWaveformXVec waves)
-        yvecs = mapcar('drGetWaveformYVec waves)
-        n = drVectorLength(car(xvecs))
-        foreach(xv xvecs
-          unless(drVectorLength(xv) == n
-            error("%s: the signals have different time points; export them from one analysis\n" name)))
         outDir = simplifyFilename(exportOutDir)  ; expands ~, which not every file function does
         unless(isDir(outDir) createDir(outDir))
-        path = sprintf(nil "%s/%s.csv" outDir name)
-        port = outfile(path "w")
-        unless(port error("%s: can't write %s\n" name path))
         unless(models
           printf("%s: WARNING no model includes found in %s/../netlist/input.scs; the CSV won't record them\n"
             name dir))
-        params = if(models sprintf(nil " (modelFiles=%s)" buildString(models ",")) "")
-        fprintf(port "%s\n"
-          buildString(mapcar(lambda((s) sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)) signals) ","))
-        for(k 0 (n - 1)
-          fprintf(port "%s\n" exportRow(xvecs yvecs k)))
-        close(port)
-        printf("wrote %s: %d points, %d signals\n" path n length(signals))
+        modelsParam = if(models strcat("modelFiles=" buildString(models ",")) nil)
+        if(exportIsFamily(car(waves))
+          then
+            ;; one CSV per swept value; every signal must be a family over the same values
+            sweep = exportSweepName(car(waves))
+            values = drGetWaveformXVec(car(waves))
+            count = drVectorLength(values)
+            foreach(w waves
+              unless(exportIsFamily(w) && drVectorLength(drGetWaveformXVec(w)) == count
+                error("%s: the signals aren't all swept over the same %s values\n" name sweep)))
+            for(k 0 (count - 1)
+              value = drGetElem(values k)
+              members = mapcar(lambda((w) drGetElem(drGetWaveformYVec(w) k)) waves)
+              when(exportIsFamily(car(members))
+                error("%s: more than one swept parameter; export one point (one psf) at a time\n" name))
+              params = sprintf(nil " (%s)"
+                buildString(remove(nil list(sprintf(nil "%s=%g" sweep value) modelsParam)) ","))
+              path = if(count == 1
+                sprintf(nil "%s/%s.csv" outDir name)
+                sprintf(nil "%s/%s_%s_%g.csv" outDir name sweep value))
+              exportWrite(name path members signals params))
+          else
+            params = if(modelsParam sprintf(nil " (%s)" modelsParam) "")
+            exportWrite(name sprintf(nil "%s/%s.csv" outDir name) waves signals params))
     )
   )
 )
