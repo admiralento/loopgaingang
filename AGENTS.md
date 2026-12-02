@@ -25,7 +25,7 @@ Before creating or moving files, adding a dependency, or changing the build, rea
 
 ## Git
 
-- **Branches.** Work on a feature branch (currently `ldo-bench`). Commit to it often, in small steps, each with a clear message. You may push it.
+- **Branches.** Work on a feature branch (currently `sim-results`). Commit to it often, in small steps, each with a clear message. You may push it.
 - **`main`** changes only through a pull request that I review and merge. Never commit to, merge into, or push to `main`.
 - **Other merges.** Merging into any branch other than your feature branch needs my explicit approval, every time. Approval for one merge is not approval for the next.
 - **History.** Never force-push, rewrite published history, or change git configuration.
