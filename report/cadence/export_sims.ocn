@@ -20,10 +20,11 @@
 ;; resampled or interpolated: a smoother curve needs a finer maxstep / strobeperiod in the sim.
 ;; Every signal of one job must come from one analysis, so they share the same time points.
 ;;
-;; Swept parameters: when maestro sweeps a parameter (e.g. iload), each signal is a family, one
-;; waveform per value. The script writes one CSV per value, with the parameter in the header
-;; ("/vout (iload=0.001,modelFiles=...) X"): <name>.csv if there is one value, else
-;; <name>_<parameter>_<value>.csv. Two or more nested sweeps are refused.
+;; Swept parameters: when maestro sweeps a parameter (e.g. iload, or the corner's model file), each
+;; signal is a family, one waveform per value, and sweeps can nest. The script writes one CSV per
+;; combination, with every swept parameter in the header ("/vout (iload=0.001,modelFiles=...) X").
+;; The file is <name>.csv, plus _<parameter>_<value> for each parameter with more than one value
+;; (e.g. line_reg_iload_0.001.csv). A swept modelFiles is written as swept, instead of the netlist's.
 
 ;; --- Edit these ---------------------------------------------------------------------------
 exportOutDir = "~/sim_results"  ; folder for the CSVs (created if missing; ~ is your home)
@@ -35,12 +36,12 @@ exportListOnly = nil              ; t: list analyses and signals only; nil: writ
 ;;   analysis  'tran or 'dc
 ;;   signals   net names, e.g. "/vout", or a terminal current as "I:/V0/PLUS"
 exportJobs = list(
-  list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/Line_tran/psf"  'tran  list("/vout" "/vcc"))
-  list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/Load_tran/psf"  'tran  list("/vout" "/vcc" "I:/I72/PLUS"))
-  list("en_tran"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/En_tran/psf"   'tran    list("/vout" "/en_analog"))
-  list("line_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/Line_reg/psf"   'dc    list("/vout"))
-  list("load_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/Load_reg/psf"   'dc    list("/vout"))
-  list("temp"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.260/psf/Temp_stab/psf"   'dc    list("/vref" "/vout"))
+  list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.263/psf/Line_tran/psf"  'tran  list("/vout" "/vcc"))
+  ;; list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_tran/psf"  'tran  list("/vout" "/vcc" "I:/I72/PLUS"))
+  ;; list("en_tran"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/En_tran/psf"   'tran    list("/vout" "/en_analog"))
+  ;; list("line_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Line_reg/psf"   'dc    list("/vout"))
+  ;; list("load_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_reg/psf"   'dc    list("/vout"))
+  ;; list("temp"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Temp_stab/psf"   'dc    list("/vref" "/vout"))
 ) 
 ;; --- No edits needed below ------------------------------------------------------------------
 
@@ -97,6 +98,45 @@ procedure(exportSweepName(w)
     if(stringp(car(names)) car(names) "sweep"))
 )
 
+procedure(exportFormat(value)
+  ;; A swept value as header text: numbers as %g, strings (a model file "tsmc180.scs:TT") as is.
+  cond(
+    (numberp(value) sprintf(nil "%g" value))
+    (stringp(value) value)
+    (t sprintf(nil "%L" value)))
+)
+
+procedure(exportFileTag(text)
+  ;; text made safe for a file name: anything but letters, digits, '.', '+', '-' becomes '_'.
+  rexCompile("[^A-Za-z0-9.+-]")
+  rexReplace(text "_" 0)
+)
+
+procedure(exportFlatten(name waves params tags)
+  ;; Plain waveforms from (possibly nested) families: a list of list(members params tags), one per
+  ;; combination of swept values. params: "parameter=value" strings for the header; tags:
+  ;; "parameter_value" strings for the file name, only for parameters with more than one value.
+  let((sweep values count out value text members)
+    if(!exportIsFamily(car(waves))
+      then list(list(waves params tags))
+      else
+        sweep = exportSweepName(car(waves))
+        values = drGetWaveformXVec(car(waves))
+        count = drVectorLength(values)
+        foreach(w waves
+          unless(exportIsFamily(w) && drVectorLength(drGetWaveformXVec(w)) == count
+            error("%s: the signals aren't all swept over the same %s values\n" name sweep)))
+        for(k 0 (count - 1)
+          value = drGetElem(values k)
+          text = exportFormat(value)
+          members = mapcar(lambda((w) drGetElem(drGetWaveformYVec(w) k)) waves)
+          out = append(out
+            exportFlatten(name members
+              append1(params sprintf(nil "%s=%s" sweep text))
+              if(count > 1 append1(tags sprintf(nil "%s_%s" sweep exportFileTag(text))) tags))))
+        out))
+)
+
 procedure(exportWrite(name path waves signals params)
   ;; One CSV: plain waveforms (one per signal, sharing their x values), header params given.
   let((xvecs yvecs n port)
@@ -117,7 +157,7 @@ procedure(exportWrite(name path waves signals params)
 )
 
 procedure(exportJob(job)
-  let((name dir analysis signals waves models outDir modelsParam sweep values count k value members params path)
+  let((name dir analysis signals waves models outDir modelsParam)
     name = nth(0 job)
     dir = nth(1 job)
     analysis = nth(2 job)
@@ -144,29 +184,17 @@ procedure(exportJob(job)
           printf("%s: WARNING no model includes found in %s/../netlist/input.scs; the CSV won't record them\n"
             name dir))
         modelsParam = if(models strcat("modelFiles=" buildString(models ",")) nil)
-        if(exportIsFamily(car(waves))
-          then
-            ;; one CSV per swept value; every signal must be a family over the same values
-            sweep = exportSweepName(car(waves))
-            values = drGetWaveformXVec(car(waves))
-            count = drVectorLength(values)
-            foreach(w waves
-              unless(exportIsFamily(w) && drVectorLength(drGetWaveformXVec(w)) == count
-                error("%s: the signals aren't all swept over the same %s values\n" name sweep)))
-            for(k 0 (count - 1)
-              value = drGetElem(values k)
-              members = mapcar(lambda((w) drGetElem(drGetWaveformYVec(w) k)) waves)
-              when(exportIsFamily(car(members))
-                error("%s: more than one swept parameter; export one point (one psf) at a time\n" name))
-              params = sprintf(nil " (%s)"
-                buildString(remove(nil list(sprintf(nil "%s=%g" sweep value) modelsParam)) ","))
-              path = if(count == 1
-                sprintf(nil "%s/%s.csv" outDir name)
-                sprintf(nil "%s/%s_%s_%g.csv" outDir name sweep value))
-              exportWrite(name path members signals params))
-          else
-            params = if(modelsParam sprintf(nil " (%s)" modelsParam) "")
-            exportWrite(name sprintf(nil "%s/%s.csv" outDir name) waves signals params))
+        foreach(entry exportFlatten(name waves nil nil)
+          let((members params tags path)
+            members = nth(0 entry)
+            params = nth(1 entry)
+            tags = nth(2 entry)
+            ;; the netlist's model includes, unless modelFiles itself was swept (then it says which)
+            unless(exists(p params rexMatchp("^modelFiles=" p))
+              params = remove(nil append1(params modelsParam)))
+            path = sprintf(nil "%s/%s.csv" outDir buildString(cons(name tags) "_"))
+            exportWrite(name path members signals
+              if(params sprintf(nil " (%s)" buildString(params ",")) ""))))
     )
   )
 )

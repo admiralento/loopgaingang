@@ -740,7 +740,8 @@ def test_export_script_header_format_matches_the_parser():
     ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
     assert r'sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)' in ocn
     assert r'strcat("modelFiles=" buildString(models ","))' in ocn
-    assert r'sprintf(nil "%s=%g" sweep value)' in ocn  # a swept parameter, as maestro writes it
+    assert r'sprintf(nil "%s=%s" sweep text)' in ocn  # a swept parameter, as maestro writes it
+    assert r'(numberp(value) sprintf(nil "%g" value))' in ocn  # numbers as %g; strings as they are
     assert "numberp(x) && numberp(y)" in ocn  # a waveform object where a number belongs is refused
     assert '"%.15g,%.15g"' in ocn
 
@@ -754,6 +755,15 @@ def test_reads_the_model_files_export_sims_ocn_records(tmp_path):
     )
     sim = mf.read_sim_csv(p)
     assert mf.sim_models(sim) == frozenset({"cr018gpii_v1d0.scs:tt", "cr018gpii_v1d0.scs:tt_m"})
+
+
+def test_reads_a_nested_corner_and_iload_sweep_as_export_sims_ocn_writes_it(tmp_path):
+    """A swept modelFiles (the corner) outside an iload sweep: the header names both, modelFiles first."""
+    head = "/vout (modelFiles=tsmc180.scs:TT,iload=0.0183)"
+    p = sim_csv(tmp_path, f'"{head} X","{head} Y"\n0,1.2,\n1,1.2\n'.replace(",\n", "\n"))
+    sim = mf.read_sim_csv(p)
+    assert sim.params == {"modelFiles": "tsmc180.scs:TT", "iload": "0.0183"}
+    assert mf.sim_models(sim) == frozenset({"tsmc180.scs:TT"})
 
 
 # --- VOUT against temperature (temp-curve) ------------------------------------------------------
