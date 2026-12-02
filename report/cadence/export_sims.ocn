@@ -12,7 +12,10 @@
 ;; 4. Copy the CSVs into the repo's sim_results/ (e.g. scp from the laptop) and commit them.
 ;;
 ;; The CSV layout is Cadence's own "Export CSV" one: an X and a Y column per signal, e.g.
-;;   "/vout X","/vout Y","/vin X","/vin Y"
+;;   "/vout (modelFiles=cr018gpii_v1d0.scs:tt,...) X","/vout (modelFiles=...) Y", ...
+;; modelFiles lists the model libraries the run's netlist included (file:section), read from
+;; <psfDir>/../netlist/input.scs. report/make_figures.py uses it to check that every sim used the
+;; same library. If the netlist isn't there, the header has no modelFiles and a warning is printed.
 ;; Values are written as Spectre saved them (every time point, full precision). Nothing is
 ;; resampled or interpolated: a smoother curve needs a finer maxstep / strobeperiod in the sim.
 ;; Every signal of one job must come from one analysis, so they share the same time points.
@@ -40,6 +43,24 @@ procedure(exportWave(signal)
     else v(signal))
 )
 
+procedure(exportModels(psfDir)
+  ;; "file.scs:section" for every `include "..." section=...` line of the run's netlist, in order;
+  ;; nil if the netlist isn't next to the psf folder. Includes without a section (stimulus files)
+  ;; aren't model libraries and are left out.
+  let((netlist port line path out)
+    netlist = strcat(psfDir "/../netlist/input.scs")
+    when(isFile(netlist)
+      port = infile(netlist)
+      when(port
+        while(gets(line port)
+          ;; the section match is the last regex matched, so rexSubstitute("\\1") is its name
+          when(rexMatchp("^include[ \t]+\"" line) && rexMatchp("section[ \t]*=[ \t]*\\([A-Za-z0-9_]+\\)" line)
+            path = nth(1 parseString(line "\""))
+            out = cons(strcat(car(last(parseString(path "/"))) ":" rexSubstitute("\\1")) out)))
+        close(port)))
+    reverse(out))
+)
+
 procedure(exportRow(xvecs yvecs k)
   ;; One CSV line: x,y for every signal at time point k.
   buildString(
@@ -48,7 +69,7 @@ procedure(exportRow(xvecs yvecs k)
 )
 
 procedure(exportJob(job)
-  let((name dir analysis signals waves xvecs yvecs n path port)
+  let((name dir analysis signals waves xvecs yvecs n path port models params)
     name = nth(0 job)
     dir = nth(1 job)
     analysis = nth(2 job)
@@ -57,9 +78,11 @@ procedure(exportJob(job)
     unless(openResults(dir) error("%s: can't open results in %s\n" name dir))
     unless(selectResult(analysis)
       error("%s: no %L analysis in %s (it has %L)\n" name analysis dir results()))
+    models = exportModels(dir)
     if(exportListOnly
       then
-        printf("%s: %s\n  analyses: %L\n  signals in %L: %L\n" name dir results() analysis outputs())
+        printf("%s: %s\n  analyses: %L\n  models: %L\n  signals in %L: %L\n"
+          name dir results() models analysis outputs())
       else
         waves = mapcar(lambda((s)
             let((w)
@@ -77,8 +100,12 @@ procedure(exportJob(job)
         path = sprintf(nil "%s/%s.csv" exportOutDir name)
         port = outfile(path "w")
         unless(port error("%s: can't write %s\n" name path))
+        unless(models
+          printf("%s: WARNING no model includes found in %s/../netlist/input.scs; the CSV won't record them\n"
+            name dir))
+        params = if(models sprintf(nil " (modelFiles=%s)" buildString(models ",")) "")
         fprintf(port "%s\n"
-          buildString(mapcar(lambda((s) sprintf(nil "\"%s X\",\"%s Y\"" s s)) signals) ","))
+          buildString(mapcar(lambda((s) sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)) signals) ","))
         for(k 0 (n - 1)
           fprintf(port "%s\n" exportRow(xvecs yvecs k)))
         close(port)

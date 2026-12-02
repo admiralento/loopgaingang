@@ -152,11 +152,12 @@ class FigureSpec(BaseModel):
     zoom_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
         None, description="transients: a second column over this span (µs); one pair, or one per edge"
     )
-    sim_axis: Literal["shared", "own"] = Field(
+    sim_axis: Literal["shared", "own", "both"] = Field(
         "shared",
-        description="transients: 'own' puts the sim on a right-hand axis with the same V/div, offset by "
-        "the difference in pre-edge levels (printed on each panel), so a small response shows "
-        "despite a DC offset. Both axes stay absolute",
+        description="'own' puts the sim on a right-hand axis with the same V/div, offset so the two "
+        "line up (transients: the pre-edge levels; DC: the mean difference over the panel's measured "
+        "points), printed on each panel: the shapes compare despite a DC offset, both axes stay "
+        "absolute. 'both' writes the shared figure and a <name>_own_axis copy",
     )
 
     def spans(self, edge: str) -> list[Span]:
@@ -179,8 +180,8 @@ class FigureSpec(BaseModel):
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
         transient = self.kind in TRANSIENT_KINDS
         given = [k for k in ("sim_edges", "window_us", "zoom_us") if getattr(self, k) is not None]
-        if self.sim_axis != "shared":
-            given.append("sim_axis")
+        if self.sim_axis == "own" and self.vout_range is not None:
+            raise ValueError("vout_range is for the shared axis; with sim_axis = 'own' the axes fit the data")
         if not transient:
             if given:
                 raise ValueError(f"{', '.join(given)}: for transient figures only")
@@ -204,34 +205,61 @@ class FigureSpec(BaseModel):
         return self
 
 
+OWN_AXIS_SUFFIX = "_own_axis"
+
+
+def _expand(spec: FigureSpec) -> list[FigureSpec]:
+    """sim_axis 'both': the shared figure under its own name, and the own-axis one as <name>_own_axis
+    (without vout_range, which is for the shared axis)."""
+    if spec.sim_axis != "both":
+        return [spec]
+    return [
+        spec.model_copy(update={"sim_axis": "shared"}),
+        spec.model_copy(update={"name": spec.name + OWN_AXIS_SUFFIX, "sim_axis": "own", "vout_range": None}),
+    ]
+
+
 class Manifest(BaseModel):
-    """figures.toml: a list of [[figure]] tables, names unique."""
+    """figures.toml: an optional same_models check and a list of [[figure]] tables, names unique
+    (after sim_axis 'both' adds its _own_axis copy)."""
 
     model_config = ConfigDict(extra="forbid")
 
+    same_models: bool = Field(
+        False,
+        description="refuse to draw unless every sim records the same model library (modelFiles)",
+    )
     figure: list[FigureSpec] = Field(min_length=1)
+
+    def figures(self) -> list[FigureSpec]:
+        return [one for spec in self.figure for one in _expand(spec)]
 
     @model_validator(mode="after")
     def _unique(self) -> Manifest:
-        names = [f.name for f in self.figure]
+        names = [f.name for f in self.figures()]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
             raise ValueError(f"figure names must be unique: {', '.join(dupes)}")
         return self
 
 
-def load_manifest(path: Path) -> list[FigureSpec]:
-    """Read and validate figures.toml; the specs' paths are resolved against its folder."""
+def read_manifest(path: Path) -> Manifest:
+    """Read and validate figures.toml."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        manifest = Manifest.model_validate(raw)
+        return Manifest.model_validate(raw)
     except FileNotFoundError as e:
         raise ReportInputError(f"no manifest at {path}") from e
     except (tomllib.TOMLDecodeError, ValidationError) as e:
         raise ReportInputError(f"{path}: {e}") from e
+
+
+def load_manifest(path: Path) -> list[FigureSpec]:
+    """The manifest's figures ('both' expanded), with paths resolved against its folder."""
     base = path.resolve().parent
     return [
-        f.model_copy(update={"sim": base / f.sim, "measured": base / f.measured}) for f in manifest.figure
+        f.model_copy(update={"sim": base / f.sim, "measured": base / f.measured})
+        for f in read_manifest(path).figures()
     ]
 
 
@@ -637,28 +665,45 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
         ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
         ax.set_ylabel(VOUT_LABEL)
         return
-    before = mt[m_sel] < 0
-    d = float(sv[st <= 0][-1] - (np.mean(mv[m_sel][before]) if before.any() else mv[m_sel][0]))
-    shown_m, shown_s = mv[m_sel], sv[s_in] - d  # the sim's samples in the span, in the left axis's terms
-    lo, hi = min(shown_m.min(), shown_s.min()), max(shown_m.max(), shown_s.max())
-    pad = 0.08 * (hi - lo or 1e-3)
-    twin = ax.twinx()
-    twin.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=_sim_line_label(spec), zorder=3)
-    ax.set_ylim(lo - pad, hi + pad)
-    twin.set_ylim(lo - pad + d, hi + pad + d)  # the same span: the same V/div on both sides
-    twin.grid(False)
-    twin.spines["right"].set_visible(True)
-    twin.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
-    ax.set_ylabel(r"$V_{OUT}$, measured (V)", color=MEASURED_COLOR)
-    twin.set_ylabel(r"$V_{OUT}$, simulation (V)", color=SIM_COLOR)
-    ax.tick_params(axis="y", labelcolor=MEASURED_COLOR)
-    twin.tick_params(axis="y", labelcolor=SIM_COLOR)
-    # In whichever corner the two curves leave emptiest (both in axes fractions, the sim via the
-    # left axis's terms, which is where it is drawn).
-    xs = np.r_[mt[m_sel], st[s_in]] * k
-    ys = np.r_[shown_m, shown_s]
-    fx = (xs - span_us[0] * k) / ((span_us[1] - span_us[0]) * k)
-    fy = (ys - (lo - pad)) / ((hi - lo) + 2 * pad)
+    d = _edge_offset(spec, sim, run, edge)
+    _own_axis(
+        ax,
+        spec,
+        d,
+        measured=(mt[m_sel] * k, mv[m_sel]),
+        sim_line=(st[s_sel] * k, sv[s_sel]),
+        sim_shown=(st[s_in] * k, sv[s_in]),
+        xspan=(span_us[0] * k, span_us[1] * k),
+    )
+
+
+def _edge_offset(spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str) -> float:
+    """d for an own-axis edge (V): the sim's VOUT just before the edge minus the measured mean before
+    it, both over the edge's main window, so every panel of the edge uses the same d."""
+    window = spec.spans(edge)[0]
+    st, sv = sim_edge(spec, sim, edge)
+    mt, mv = capture_for(spec, run, edge, window)
+    before = (mt >= window[0] * 1e-6) & (mt < 0)
+    return float(sv[st <= 0][-1] - (np.mean(mv[before]) if before.any() else mv[0]))
+
+
+def _own_axis(ax, spec: FigureSpec, d: float, *, measured, sim_line, sim_shown, xspan) -> None:
+    """The sim on a right-hand axis with the same span as the left (same V/div), offset by d (V).
+
+    measured: (x, y) already on ax. sim_line: (x, y) to draw, neighbours included. sim_shown: the
+    sim's (x, y) inside the panel, which with the measured points sets the limits. xspan: the
+    panel's x limits. d is printed in whichever corner the curves leave emptiest.
+    """
+    (mx, my), (_, sy) = measured, sim_shown
+    shifted = sy - d  # the sim in the left axis's terms, where it is drawn
+    lo, hi = min(my.min(), shifted.min()), max(my.max(), shifted.max())
+    span = hi - lo or 1e-3
+    # The sim's line, not just its samples (Spectre writes few where it is flat), and the measured
+    # points: where the label must not go.
+    lx, ly = sim_line
+    dense_x = np.linspace(max(lx.min(), xspan[0]), min(lx.max(), xspan[1]), 400)
+    dense_y = np.interp(dense_x, lx, ly) - d
+    xs, ys = np.r_[mx, dense_x], np.r_[my, dense_y]
     corners = [
         (0.98, 0.04, "right", "bottom"),
         (0.02, 0.96, "left", "top"),
@@ -666,12 +711,31 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
         (0.02, 0.04, "left", "bottom"),
     ]
 
-    def crowd(c) -> int:
-        x0, y0 = (c[0] - 0.4, c[1]) if c[2] == "right" else (c[0], c[1])
-        y0 = y0 if c[3] == "bottom" else y0 - 0.14
+    def crowd(c, bottom: float, top: float) -> int:
+        fx = (xs - xspan[0]) / (xspan[1] - xspan[0])
+        fy = (ys - (lo - bottom)) / (span + bottom + top)
+        x0 = c[0] - 0.4 if c[2] == "right" else c[0]
+        y0 = c[1] if c[3] == "bottom" else c[1] - 0.14
         return int(np.sum((fx >= x0) & (fx <= x0 + 0.4) & (fy >= y0) & (fy <= y0 + 0.14)))
 
-    x, y, ha, va = min(corners, key=crowd)
+    # 8 % padding; if every corner holds data, more room above it (on both axes alike, so the V/div
+    # stays equal) until the top corners are clear.
+    bottom = 0.08 * span
+    for top in (0.08 * span, 0.3 * span, 0.6 * span):
+        x, y, ha, va = min(corners, key=lambda c: crowd(c, bottom, top))
+        if crowd((x, y, ha, va), bottom, top) == 0:
+            break
+    twin = ax.twinx()
+    twin.plot(*sim_line, color=SIM_COLOR, label=_sim_line_label(spec), zorder=3)
+    ax.set_ylim(lo - bottom, hi + top)
+    twin.set_ylim(lo - bottom + d, hi + top + d)  # the same span: the same V/div on both sides
+    twin.grid(False)
+    twin.spines["right"].set_visible(True)
+    twin.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+    ax.set_ylabel(r"$V_{OUT}$, measured (V)", color=MEASURED_COLOR)
+    twin.set_ylabel(r"$V_{OUT}$, simulation (V)", color=SIM_COLOR)
+    ax.tick_params(axis="y", labelcolor=MEASURED_COLOR)
+    twin.tick_params(axis="y", labelcolor=SIM_COLOR)
     ax.text(
         x,
         y,
@@ -740,16 +804,33 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         if not sel_s.any() or not sel_m.any():
             raise ReportInputError(f"{spec.name}: zoom_x {xlim} holds no simulated or no measured points")
         sx, sy, mx, my = sx[sel_s], sy[sel_s], mx[sel_m], my[sel_m]
-    ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
+    if spec.sim_axis != "own":  # drawn first, so the legend reads simulation, then measured
+        ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     ax.plot(
         mx, my, "o", ms=3.2, color=MEASURED_COLOR, mec="white", mew=0.5, label=spec.measured_label, zorder=3
     )
     ax.set_xlabel(X_LABELS[spec.kind])
-    ax.set_ylabel(VOUT_LABEL)
     for axis in (ax.xaxis, ax.yaxis):
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     if xlim is not None:
         ax.set_xlim(*xlim)
+    if spec.sim_axis == "own":
+        # d: the mean of sim minus measured at the measured points the sim covers (sim interpolated
+        # there, as Spectre's own output is), so the two curves sit on each other on average.
+        overlap = (mx >= sx.min()) & (mx <= sx.max())
+        if not overlap.any():
+            raise ReportInputError(
+                f"{spec.name}: no measured point inside the sim's range: no offset to align"
+            )
+        d = float(np.mean(np.interp(mx[overlap], sx, sy) - my[overlap]))
+        if xlim is None:  # both curves, with matplotlib's usual 5 % margins, set before the label goes in
+            x0, x1 = min(sx.min(), mx.min()), max(sx.max(), mx.max())
+            margin = 0.05 * (x1 - x0)
+            ax.set_xlim(x0 - margin, x1 + margin)
+        xspan = ax.get_xlim()
+        _own_axis(ax, spec, d, measured=(mx, my), sim_line=(sx, sy), sim_shown=(sx, sy), xspan=xspan)
+        return
+    ax.set_ylabel(VOUT_LABEL)
     if spec.kind != "temp-curve":  # temp-curve: the curves cross the whole panel; legend under it
         ax.legend(loc="best")
 
@@ -780,7 +861,7 @@ def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
                 plt.close(fig)
                 raise ReportInputError(f"{spec.name}: vout_range {spec.vout_range} would cut off data")
             axes[0].set_ylim(lo, hi)
-        if spec.kind == "temp-curve":
+        if spec.kind == "temp-curve" or (spec.sim_axis == "own" and spec.kind not in TRANSIENT_KINDS):
             _legend(fig, spec)
         cond = _conditions(spec.kind, run)
         heading = "  ·  ".join(t for t in (spec.title, cond) if t)
@@ -802,17 +883,62 @@ def save(fig, spec: FigureSpec, out_dir: Path) -> list[Path]:
     return [pdf, png]
 
 
-def build(specs: list[FigureSpec], out_dir: Path) -> list[Path]:
-    """Read, check and draw every spec. All inputs are checked before any file is written."""
+def sim_models(sim: SimCurve) -> frozenset[str] | None:
+    """The model files and sections the sim's header records ('file.scs:section' each), or None."""
+    value = sim.params.get("modelFiles")
+    return frozenset(part.strip() for part in value.split(",") if part.strip()) if value else None
+
+
+def _describe(models: frozenset[str] | None) -> str:
+    """'cr018gpii_v1d0.scs: tt, tt_3m, ... (33 sections)', one file per '; ', or 'not recorded'."""
+    if models is None:
+        return "not recorded in the CSV header"
+    by_file: dict[str, list[str]] = {}
+    for entry in models:
+        file, _, section = entry.partition(":")
+        by_file.setdefault(file, []).append(section)
+    parts = []
+    for file, sections in sorted(by_file.items()):
+        shown = sorted(sections, key=lambda x: (len(x), x))
+        more = f", ... ({len(sections)} sections)" if len(shown) > 3 else ""
+        parts.append(f"{file}: {', '.join(shown[:3])}{more}")
+    return "; ".join(parts)
+
+
+def model_report(loaded: list[tuple[FigureSpec, SimCurve]]) -> tuple[list[str], bool]:
+    """Which model library each sim used, grouped: (lines to print, True if they all match)."""
+    groups: dict[frozenset[str] | None, list[str]] = {}
+    for spec, sim in loaded:
+        groups.setdefault(sim_models(sim), []).append(spec.sim.name)
+    lines = ["sim model libraries:"]
+    for models, files in groups.items():
+        lines.append(f"  {_describe(models)}")
+        lines.append(f"    {', '.join(sorted(set(files)))}")
+    return lines, len(groups) == 1 and None not in groups
+
+
+def build(
+    specs: list[FigureSpec], out_dir: Path, *, same_models: bool = False
+) -> tuple[list[Path], list[str]]:
+    """Read, check and draw every spec. All inputs are checked before any file is written.
+
+    Returns the files written and the model-library report. same_models: refuse (nothing written)
+    unless every sim records the same model library.
+    """
     loaded = []
     for spec in specs:
         sim, run = read_sim_for(spec), read_run(spec.measured, spec.kind)
         check_pair(spec, sim, run)
         loaded.append((spec, sim, run))
+    report, same = model_report([(spec, sim) for spec, sim, _ in loaded])
+    if same_models and not same:
+        raise ReportInputError(
+            "same_models: the sims don't all record the same model library\n" + "\n".join(report)
+        )
     written = []
     for spec, sim, run in loaded:
         written += save(make_figure(spec, sim, run), spec, out_dir)
-    return written
+    return written, report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -827,19 +953,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     try:
+        same_models = read_manifest(args.manifest).same_models
         specs = load_manifest(args.manifest)
         if args.only:
-            unknown = sorted(set(args.only) - {s.name for s in specs})
+            # a 'both' figure's base name selects both of its figures
+            base = {s.name.removesuffix(OWN_AXIS_SUFFIX) for s in specs}
+            unknown = sorted(set(args.only) - {s.name for s in specs} - base)
             if unknown:
                 raise ReportInputError(f"no figure named {', '.join(unknown)} in {args.manifest}")
-            specs = [s for s in specs if s.name in args.only]
+            specs = [
+                s for s in specs if s.name in args.only or s.name.removesuffix(OWN_AXIS_SUFFIX) in args.only
+            ]
         out = args.out or args.manifest.resolve().parent / "figures"
-        written = build(specs, out)
+        written, report = build(specs, out, same_models=same_models)
     except ReportInputError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     for path in written:
         print(f"wrote {path}")
+    print("\n".join(report))
     return 0
 
 

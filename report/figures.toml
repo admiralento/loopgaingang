@@ -22,8 +22,13 @@
 #   window_us       transients: [before, after] µs around each edge (negative, positive), or
 #                   { rising = [...], falling = [...] } for one per edge
 #   zoom_us         transients: a second column, the same way
-#   sim_axis        transients: "shared" (default) or "own": the sim on a right-hand axis at the same
-#                   V/div, offset by the pre-edge difference (printed on each panel); both absolute
+#   sim_axis        "shared" (default), "own" or "both". "own": the sim on a right-hand axis at the
+#                   same V/div, offset so the curves line up (transients: the pre-edge levels; DC:
+#                   the mean difference over the panel's measured points), printed on each panel;
+#                   both axes absolute. "both": the shared figure and a <name>_own_axis copy
+#
+# same_models (top of the file): true refuses to draw unless every sim's header records the same
+# model library. Every run prints which library each sim used either way.
 
 [[figure]]
 name = "load_reg"
@@ -33,6 +38,7 @@ sim = "../sim_results/load_reg.csv"
 measured = "../char_results/20261117-171305_JAFWAK_load-reg"
 sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
+sim_axis = "both"
 
 [[figure]]
 name = "line_reg_1mA"
@@ -44,6 +50,7 @@ sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
 vout_range = [0.75, 1.25]
+sim_axis = "both"
 
 [[figure]]
 name = "line_reg_20mA"
@@ -55,6 +62,7 @@ sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
 vout_range = [0.75, 1.25]
+sim_axis = "both"
 
 [[figure]]
 name = "load_tran"
@@ -67,6 +75,7 @@ measured_label = "Measured (JAFWAK, 64 averages)"
 sim_edges = [0.202, 0.207]
 window_us = [-10, 100]
 zoom_us = [-1, 6]
+sim_axis = "both"
 
 [[figure]]
 name = "enable"
@@ -79,6 +88,7 @@ measured_label = "Measured (JAFWAK, 8 averages)"
 sim_edges = [0.500, 0.300]
 window_us = [-450, 4450]                                    # within the measured capture (-499.6 to 4497 µs)
 zoom_us = { rising = [-100, 1000], falling = [-2, 10] }     # start of the ramp; the measured fall
+sim_axis = "both"
 
 [[figure]]
 name = "line_tran"
@@ -117,3 +127,4 @@ measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and 
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, TMP235 on the board)"
 zoom_x = [10, 65]              # the measured range, 13 to 60 °C
+sim_axis = "both"

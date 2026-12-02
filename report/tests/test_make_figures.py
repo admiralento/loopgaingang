@@ -1,5 +1,6 @@
 """make_figures.py: Cadence CSVs and ldo-bench runs in, sim-vs-measured figures out, nothing altered."""
 
+import csv
 import json
 from pathlib import Path
 
@@ -208,6 +209,8 @@ def test_figure_plots_both_curves_as_they_are(tmp_path):
     assert ax.yaxis.get_offset_text().get_text() == ""  # absolute volts, no "+1.19"
     assert ax.get_ylabel() == mf.VOUT_LABEL
     assert "1.0 mA" in fig.get_suptitle()  # the condition from the run's summary
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == ["Simulation", "Measured"]  # the same order on every figure
 
 
 def test_load_reg_x_axis_in_ma(tmp_path):
@@ -560,11 +563,116 @@ def test_sim_on_its_own_axis_keeps_both_absolute_at_the_same_v_per_div(tmp_path)
         assert set(np.round(sim_line.get_ydata(), 9)) <= set(np.round(sim.y, 9))  # the CSV's own values
 
 
-def test_sim_axis_on_a_dc_figure_is_refused(tmp_path):
+def test_vout_range_with_an_own_axis_is_refused(tmp_path):
     p = tmp_path / "figures.toml"
-    p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_axis="own"\n')
-    with pytest.raises(mf.ReportInputError, match="transient figures only"):
+    p.write_text(
+        '[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_axis="own"\nvout_range=[1,2]\n'
+    )
+    with pytest.raises(mf.ReportInputError, match="vout_range is for the shared axis"):
         mf.load_manifest(p)
+
+
+def test_both_writes_the_shared_figure_and_an_own_axis_copy(tmp_path):
+    p = tmp_path / "figures.toml"
+    p.write_text(
+        '[[figure]]\nname="lr"\nkind="line-reg"\nsim="s"\nmeasured="m"\nsim_axis="both"\nvout_range=[0.7,1.3]\n'
+    )
+    shared, own = mf.load_manifest(p)
+    assert (shared.name, shared.sim_axis, shared.vout_range) == ("lr", "shared", (0.7, 1.3))
+    assert (own.name, own.sim_axis, own.vout_range) == ("lr_own_axis", "own", None)
+
+
+def test_both_name_clashing_with_another_figure_is_refused(tmp_path):
+    p = tmp_path / "figures.toml"
+    fig = '[[figure]]\nname="{}"\nkind="load-reg"\nsim="s"\nmeasured="m"\n{}'
+    p.write_text(fig.format("a", 'sim_axis="both"\n') + fig.format("a_own_axis", ""))
+    with pytest.raises(mf.ReportInputError, match="unique"):
+        mf.load_manifest(p)
+
+
+def test_dc_own_axis_aligns_on_the_mean_difference_and_keeps_the_values(tmp_path):
+    s = spec(tmp_path, sim_axis="own")
+    sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+    fig = mf.make_figure(s, sim, run)
+    ax, twin = fig.axes
+    (meas,) = ax.get_lines()
+    (sim_line,) = twin.get_lines()
+    assert np.array_equal(sim_line.get_ydata(), sim.y) and np.array_equal(meas.get_ydata(), run.vout)
+    lo, hi = ax.get_ylim()
+    tlo, thi = twin.get_ylim()
+    assert thi - tlo == pytest.approx(hi - lo)  # the same V/div
+    d = np.mean(np.interp(run.x, sim.x, sim.y) - run.vout)  # all measured points are inside the sim
+    assert tlo - lo == pytest.approx(d)
+    assert any(f"{abs(d) * 1e3:.1f} mV" in t.get_text() for t in ax.texts)
+    assert ax.get_legend() is None and len(fig.legends) == 1  # under the figure
+
+
+def test_dc_own_axis_with_no_overlap_is_refused(tmp_path):
+    far = sim_csv(tmp_path, "/vout X,/vout Y\n2.5,1.2\n2.6,1.21\n", "far.csv")  # VIN beyond the run's
+    s = spec(tmp_path, sim=far, sim_axis="own")
+    with pytest.raises(mf.ReportInputError, match="no measured point inside"):
+        mf.make_figure(s, mf.read_sim_for(s), mf.read_run(s.measured, s.kind))
+
+
+def test_only_a_both_figures_base_name_selects_both(tmp_path):
+    sim = sim_csv(tmp_path, LINE_SIM, "line.csv")
+    run = run_folder(tmp_path)
+    p = tmp_path / "figures.toml"
+    p.write_text(
+        f'[[figure]]\nname = "line"\nkind = "line-reg"\nsim = "{sim.name}"\nmeasured = "{run.name}"\nsim_axis = "both"\n'
+    )
+    assert mf.main(["--manifest", str(p), "--only", "line"]) == 0
+    assert sorted(f.name for f in (tmp_path / "figures").glob("*.pdf")) == ["line.pdf", "line_own_axis.pdf"]
+
+
+# --- Model libraries ----------------------------------------------------------------------------
+def test_model_report_groups_the_sims_by_library(tmp_path):
+    a = sim_csv(
+        tmp_path,
+        '"/vout (modelFiles=x.scs:tt,x.scs:tt_m) X","/vout (modelFiles=x.scs:tt,x.scs:tt_m) Y"\n0,1\n1,2\n',
+        "a.csv",
+    )
+    b = sim_csv(
+        tmp_path,
+        '"/vout (modelFiles=x.scs:tt_m,x.scs:tt) X","/vout (modelFiles=x.scs:tt_m,x.scs:tt) Y"\n0,1\n1,2\n',
+        "b.csv",
+    )
+    c = sim_csv(
+        tmp_path, '"/vout (modelFiles=y.scs:TT) X","/vout (modelFiles=y.scs:TT) Y"\n0,1\n1,2\n', "c.csv"
+    )
+    d = sim_csv(tmp_path, "/vout X,/vout Y\n0,1\n1,2\n", "d.csv")
+    specs = {
+        n: mf.FigureSpec(name=n, kind="load-reg", sim=p, measured=tmp_path)
+        for n, p in zip("abcd", (a, b, c, d), strict=True)
+    }
+    lines, same = mf.model_report([(specs[n], mf.read_sim_csv(specs[n].sim)) for n in "ab"])
+    assert same  # the same files in another order are the same library
+    lines, same = mf.model_report([(specs[n], mf.read_sim_csv(specs[n].sim)) for n in "abcd"])
+    assert not same
+    text = "\n".join(lines)
+    assert "x.scs: tt, tt_m" in text and "y.scs: TT" in text and "not recorded" in text
+    assert "a.csv, b.csv" in text
+
+
+def test_same_models_refuses_mixed_libraries_and_writes_nothing(tmp_path, capsys):
+    run = run_folder(tmp_path)
+
+    def quoted(models: str) -> str:  # a comma inside a header: Cadence quotes it
+        head = f"/vout (iload=0.001,modelFiles={models})"
+        return f'"{head} X","{head} Y"\n' + LINE_SIM.split("\n", 1)[1]
+
+    one = sim_csv(tmp_path, quoted("x.scs:tt"), "one.csv")
+    two = sim_csv(tmp_path, quoted("y.scs:TT"), "two.csv")
+    entry = '[[figure]]\nname = "{}"\nkind = "line-reg"\nsim = "{}"\nmeasured = "' + run.name + '"\n'
+    p = tmp_path / "figures.toml"
+    p.write_text("same_models = true\n" + entry.format("one", one.name) + entry.format("two", two.name))
+    assert mf.main(["--manifest", str(p)]) == 2
+    err = capsys.readouterr().err
+    assert "same_models" in err and "x.scs: tt" in err and "y.scs: TT" in err
+    assert not (tmp_path / "figures").exists()
+    p.write_text(entry.format("one", one.name) + entry.format("two", two.name))  # off: drawn, and reported
+    assert mf.main(["--manifest", str(p)]) == 0
+    assert "sim model libraries:" in capsys.readouterr().out
 
 
 # --- Several signals per CSV (Cadence's multi-trace export, and cadence/export_sims.ocn) -------
@@ -628,10 +736,22 @@ def test_reads_what_export_sims_ocn_writes(tmp_path):
 
 
 def test_export_script_header_format_matches_the_parser():
-    """Guard against the .ocn and the parser drifting apart: the script must write "<sig> X","<sig> Y"."""
+    """Guard against the .ocn and the parser drifting apart: "<sig> (modelFiles=...) X", "... Y", %.15g."""
     ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
-    assert r'sprintf(nil "\"%s X\",\"%s Y\"" s s)' in ocn
+    assert r'sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)' in ocn
+    assert r'sprintf(nil " (modelFiles=%s)" buildString(models ","))' in ocn
     assert '"%.15g,%.15g"' in ocn
+
+
+def test_reads_the_model_files_export_sims_ocn_records(tmp_path):
+    """The header export_sims.ocn writes when it finds the netlist's model includes."""
+    head = "/vout (modelFiles=cr018gpii_v1d0.scs:tt,cr018gpii_v1d0.scs:tt_m)"
+    p = sim_csv(
+        tmp_path,
+        f'"{head} X","{head} Y","/vcc (modelFiles=cr018gpii_v1d0.scs:tt,cr018gpii_v1d0.scs:tt_m) X","/vcc (modelFiles=cr018gpii_v1d0.scs:tt,cr018gpii_v1d0.scs:tt_m) Y"\n0,1.2,0,1.8\n1,1.2,1,1.8\n',
+    )
+    sim = mf.read_sim_csv(p)
+    assert mf.sim_models(sim) == frozenset({"cr018gpii_v1d0.scs:tt", "cr018gpii_v1d0.scs:tt_m"})
 
 
 # --- VOUT against temperature (temp-curve) ------------------------------------------------------
@@ -696,3 +816,59 @@ def test_temp_run_without_its_curve_is_refused(tmp_path):
     (folder / "curve.csv").unlink()
     with pytest.raises(mf.ReportInputError, match=r"missing curve\.csv"):
         mf.read_run(folder, "temp-curve")
+
+
+def test_own_axis_uses_one_offset_per_edge_in_every_panel(tmp_path):
+    s = tspec(tmp_path, zoom_us=(-1, 6), sim_axis="own")
+    # a measured pre-edge that ramps 10 mV over 20 µs: its mean over -10..0 µs and over -1..0 µs
+    # differ by about 2 mV, so a per-panel offset would print two values
+    path = s.measured / "waveform_rising.csv"
+    with path.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    for r in rows:
+        t = float(r["t_s"])
+        if t < 0:
+            r["vout_v"] = repr(1.1945 + 0.010 * t / 20e-6)
+    with path.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    texts = [[t.get_text() for t in ax.texts] for ax in fig.axes if ax.get_ylabel().endswith("measured (V)")]
+    assert len(texts) == 4
+    assert texts[0] == texts[1] and texts[2] == texts[3]  # window and zoom of an edge: the same d
+
+
+def _label_hits(fig) -> list[str]:
+    """Labels ('right axis ... mV') whose box touches a drawn curve: the sim's line (sampled densely
+    between its points, as it is drawn) or the measured points, in display coordinates."""
+    fig.canvas.draw()
+    hits = []
+    for ax in fig.axes:
+        for text in ax.texts:
+            box = text.get_window_extent().expanded(1.05, 1.2)
+            curves = [line for a in fig.axes if a.bbox.bounds == ax.bbox.bounds for line in a.get_lines()]
+            for line in curves:
+                x, y = np.asarray(line.get_xdata(), float), np.asarray(line.get_ydata(), float)
+                if len(x) < 2 or line.get_label().startswith("_"):  # "_...": the t = 0 marker
+                    continue
+                if line.get_linestyle() not in ("None", ""):  # a line: every point along it
+                    t = np.linspace(0, len(x) - 1, 50 * len(x))
+                    x, y = np.interp(t, np.arange(len(x)), x), np.interp(t, np.arange(len(x)), y)
+                pts = line.get_transform().transform(np.c_[x, y])
+                inside = pts[:, 0] > ax.bbox.x0
+                inside &= pts[:, 0] < ax.bbox.x1
+                px, py = pts[inside, 0], pts[inside, 1]
+                if np.any((px >= box.x0) & (px <= box.x1) & (py >= box.y0) & (py <= box.y1)):
+                    hits.append(f"{ax.get_title(loc='left')}: {text.get_text()!r} on {line.get_label()}")
+    return hits
+
+
+def test_own_axis_labels_stay_off_the_curves_on_the_committed_figures():
+    for s in mf.load_manifest(mf.DEFAULT_MANIFEST):
+        if s.sim_axis != "own":
+            continue
+        sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+        fig = mf.make_figure(s, sim, run)
+        assert not _label_hits(fig), (s.name, _label_hits(fig))

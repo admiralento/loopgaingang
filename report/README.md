@@ -40,7 +40,25 @@ Each CSV has an X and a Y column per signal, the same layout as Cadence's own "E
 
 The script writes every time point Spectre saved, at full precision, and doesn't resample. A smoother curve needs a finer `maxstep` or strobe period in the simulation itself.
 
-**Not verified:** Cadence isn't available here, so the script hasn't been run. The first run (list mode) is the test. If a function or path doesn't match your Virtuoso version, the error names it.
+**Model libraries:** the script reads each run's netlist (`<psf>/../netlist/input.scs`) and writes its model includes into the CSV header as `modelFiles=file.scs:section,...`, as maestro's own export does. List mode prints them under `models:`. If it finds none, it says so, and that CSV can't be checked.
+
+**Not verified:** Cadence isn't available here, so the script's list mode has run on your server but the export and the model reading haven't. If a function or path doesn't match your Virtuoso version, the error names it.
+
+## Same model library for every sim
+
+Every `uv run poe report-figures` prints which model library each sim's header records, grouped:
+
+```
+sim model libraries:
+  tsmc180.scs: TT
+    load_reg.csv, load_tran_and_en.csv
+  cr018gpii_v1d0.scs: tt, tt_m, tt_3m, ... (33 sections)
+    line_tran.csv, temp.csv
+```
+
+`same_models = true` at the top of `figures.toml` makes a mismatch, or a sim that records no library, an error: nothing is drawn. Turn it on once every sim has been re-exported.
+
+To get one library across the board in Cadence, put the model files in one place that every test uses. In ADE Assembler, that's a corner with the model files (file and section) set, enabled for every test, rather than each test's own model library setup. A test whose own setup differs then still runs on the corner's models.
 
 ## Adding a figure
 
@@ -60,7 +78,10 @@ Nothing: both curves are plotted exactly as they are in the files, with VOUT in 
 - **Simulated:** t = 0 is the `sim_edges` time of the same edge.
 - **What's plotted:** the measured trace is the bench's averaged `vout_v`, not its smoothed column.
 - **Which capture:** each panel uses the finest measured capture that covers its whole span. line-tran saves a fast capture (`waveform_<edge>.csv`, about 0.8 ms) and a long one (`waveform_long_<edge>.csv`, about 20 ms). A span that no capture covers is refused rather than drawn short.
-- **`sim_axis = "own"`** (optional): the sim goes on a right-hand axis with the same V/div, offset by the difference between the two pre-edge levels. Both axes show real values, and the offset is printed on every panel. Use it when a DC offset between sim and measurement hides a small response (`line_tran_own_axis`, next to `line_tran`).
+- **`sim_axis`:** `"shared"` (the default) puts both curves on one axis. `"own"` puts the sim on a right-hand axis with the same V/div, offset so the curves line up; both axes show real values, and the offset is printed on every panel. `"both"` writes the shared figure and a `<name>_own_axis` copy from the same entry. Use the own-axis figure to compare shapes when a DC offset between sim and measurement hides them.
+  - **Transients:** the offset is the difference between the two pre-edge levels, one value per edge (from its main window), used in its zoom too.
+  - **DC:** the offset is the mean of sim minus measured over the panel's measured points (the sim interpolated at them). A zoomed panel gets its own value, since it covers other points.
+  - **The label** goes in the panel corner the curves leave empty. If every corner holds data, both axes get more headroom (keeping the V/div equal) until a top corner is free.
 - **Where Spectre saved few points** (flat VOUT): the line runs to the panel edge from the nearest real sample beyond it, which is Spectre's own linear interpolation; no point is added.
 
 ## What it refuses
