@@ -81,7 +81,7 @@ def test_reads_the_files_in_sim_results():
     ("text", "message"),
     [
         ("a,b\n1,2\n3,4\n", "isn't a Cadence"),
-        ("/vout X,/vout Y,/x Y\n1,2,3\n2,3,4\n", "expected 2 columns"),
+        ("/vout X,/vout Y,/x Y\n1,2,3\n2,3,4\n", "pairs of columns"),
         ("/vout (iload=0.001) X,/vout (iload=0.02) Y\n1,2\n2,3\n", "different waveforms"),
         ("/vout X,/vout Y\n1,2\n2,oops\n", "not a number"),
         ("/vout X,/vout Y\n1,2\n2,nan\n", "NaN or infinite"),
@@ -565,3 +565,70 @@ def test_sim_axis_on_a_dc_figure_is_refused(tmp_path):
     p.write_text('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nsim_axis="own"\n')
     with pytest.raises(mf.ReportInputError, match="transient figures only"):
         mf.load_manifest(p)
+
+
+# --- Several signals per CSV (Cadence's multi-trace export, and cadence/export_sims.ocn) -------
+MULTI = '"/vout X","/vout Y","/vin X","/vin Y"\n0,1.2,0,1.75\n1e-06,1.21,1e-06,1.85\n2e-06,1.2,2e-06,1.85\n'
+
+
+def test_picks_one_signal_from_a_multi_signal_export(tmp_path):
+    p = sim_csv(tmp_path, MULTI)
+    vout, vin = mf.read_sim_csv(p), mf.read_sim_csv(p, "/vin")  # /vout is the default
+    assert vout.signal == "/vout" and vout.y.tolist() == [1.2, 1.21, 1.2]
+    assert vin.signal == "/vin" and vin.y.tolist() == [1.75, 1.85, 1.85]
+    assert mf.sim_signals(p) == ["/vout", "/vin"]
+
+
+def test_a_signal_that_isnt_in_the_file_is_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match=r"no signal '/en'.*/vout, /vin"):
+        mf.read_sim_csv(sim_csv(tmp_path, MULTI), "/en")
+
+
+def test_traces_of_different_lengths_leave_blank_cells(tmp_path):
+    """Cadence pads a shorter trace with empty cells; those rows belong to the longer one only."""
+    text = '"/vout X","/vout Y","/vin X","/vin Y"\n0,1.2,0,1.75\n1,1.21,,\n2,1.2,,\n'
+    p = sim_csv(tmp_path, text)
+    assert mf.read_sim_csv(p).x.tolist() == [0, 1, 2]
+    with pytest.raises(mf.ReportInputError, match="at least two points"):
+        mf.read_sim_csv(p, "/vin")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('"/vout X","/vout Y","/vin X"\n0,1,0\n1,2,1\n', "pairs of columns"),
+        ('"/vout X","/vin Y"\n0,1\n1,2\n', "different waveforms"),
+        ('"/vout X","/vout Y","/vout X","/vout Y"\n0,1,0,1\n1,2,1,2\n', "twice"),
+        ('"/vout X","/vout Y"\n0,1\n1,\n', "half a point"),
+    ],
+)
+def test_malformed_multi_signal_export_is_refused(tmp_path, text, message):
+    with pytest.raises(mf.ReportInputError, match=message):
+        mf.read_sim_csv(sim_csv(tmp_path, text))
+
+
+def test_figure_uses_its_sim_signal(tmp_path):
+    p = sim_csv(tmp_path, MULTI.replace("/vout", "/out"), "m.csv")
+    s = spec(tmp_path, sim=p, sim_signal="/out")
+    assert mf.read_sim_for(s).signal == "/out"
+
+
+def test_reads_what_export_sims_ocn_writes(tmp_path):
+    """The header and number format cadence/export_sims.ocn writes ("%s X","%s Y" and %.15g)."""
+    text = (
+        '"/vout X","/vout Y","I:/V0/PLUS X","I:/V0/PLUS Y"\n'
+        "0.202,1.20265041234567,0.202,-0.0183\n"
+        "0.20200001,1.20265100000001,0.20200001,-0.0183\n"
+        "0.20200002,1.2027,0.20200002,-0.0184\n"
+    )
+    p = sim_csv(tmp_path, text)
+    assert mf.sim_signals(p) == ["/vout", "I:/V0/PLUS"]
+    assert mf.read_sim_csv(p).y[0] == 1.20265041234567  # full precision kept
+    assert mf.read_sim_csv(p, "I:/V0/PLUS").y.tolist() == [-0.0183, -0.0183, -0.0184]
+
+
+def test_export_script_header_format_matches_the_parser():
+    """Guard against the .ocn and the parser drifting apart: the script must write "<sig> X","<sig> Y"."""
+    ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
+    assert r'sprintf(nil "\"%s X\",\"%s Y\"" s s)' in ocn
+    assert '"%.15g,%.15g"' in ocn

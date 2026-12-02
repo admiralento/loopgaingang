@@ -1,0 +1,90 @@
+;; export_sims.ocn: write Spectre results as CSVs for report/make_figures.py.
+;;
+;; Runs inside Cadence on the server (not through uv; nothing here runs on the laptop):
+;;   In the Virtuoso CIW:   load("/path/to/export_sims.ocn")
+;;
+;; 1. Set exportJobs below: one entry per CSV, each pointing at one run's psf folder.
+;;    To find them on the server (ADE Assembler / maestro keeps one per history and point):
+;;      find <your simulation dir> -type d -name psf -path '*maestro*'
+;; 2. First run with exportListOnly = t: it only prints, for each job, the analyses in that
+;;    folder and the signals saved for the chosen one. Use those names in `signals`.
+;; 3. Set exportListOnly = nil and load it again: it writes <exportOutDir>/<name>.csv.
+;; 4. Copy the CSVs into the repo's sim_results/ (e.g. scp from the laptop) and commit them.
+;;
+;; The CSV layout is Cadence's own "Export CSV" one: an X and a Y column per signal, e.g.
+;;   "/vout X","/vout Y","/vin X","/vin Y"
+;; Values are written as Spectre saved them (every time point, full precision). Nothing is
+;; resampled or interpolated: a smoother curve needs a finer maxstep / strobeperiod in the sim.
+;; Every signal of one job must come from one analysis, so they share the same time points.
+
+;; --- Edit these ---------------------------------------------------------------------------
+exportOutDir = "./sim_export"   ; folder for the CSVs (created if missing)
+exportListOnly = t              ; t: list analyses and signals only; nil: write the CSVs
+
+;; list(name psfDir analysis signals)
+;;   name      CSV file name without .csv: what report/figures.toml's `sim` points at
+;;   psfDir    the run's psf folder
+;;   analysis  'tran or 'dc
+;;   signals   net names, e.g. "/vout", or a terminal current as "I:/V0/PLUS"
+exportJobs = list(
+  list("line_tran"  "/replace/with/the/line_tran/psf"  'tran  list("/vout"))
+  list("load_tran"  "/replace/with/the/load_tran/psf"  'tran  list("/vout"))
+  list("load_reg"   "/replace/with/the/load_reg/psf"   'dc    list("/vout"))
+)
+;; --- No edits needed below ------------------------------------------------------------------
+
+procedure(exportWave(signal)
+  ;; "I:/V0/PLUS" is a terminal current; anything else a node voltage. nil if it isn't saved.
+  if(rexMatchp("^I:" signal)
+    then i(substring(signal 3))
+    else v(signal))
+)
+
+procedure(exportRow(xvecs yvecs k)
+  ;; One CSV line: x,y for every signal at time point k.
+  buildString(
+    mapcar(lambda((xv yv) sprintf(nil "%.15g,%.15g" drGetElem(xv k) drGetElem(yv k))) xvecs yvecs)
+    ",")
+)
+
+procedure(exportJob(job)
+  let((name dir analysis signals waves xvecs yvecs n path port)
+    name = nth(0 job)
+    dir = nth(1 job)
+    analysis = nth(2 job)
+    signals = nth(3 job)
+    unless(isDir(dir) error("%s: no folder %s\n" name dir))
+    unless(openResults(dir) error("%s: can't open results in %s\n" name dir))
+    unless(selectResult(analysis)
+      error("%s: no %L analysis in %s (it has %L)\n" name analysis dir results()))
+    if(exportListOnly
+      then
+        printf("%s: %s\n  analyses: %L\n  signals in %L: %L\n" name dir results() analysis outputs())
+      else
+        waves = mapcar(lambda((s)
+            let((w)
+              w = exportWave(s)
+              unless(w error("%s: no signal %s in %s (see exportListOnly)\n" name s dir))
+              w))
+          signals)
+        xvecs = mapcar('drGetWaveformXVec waves)
+        yvecs = mapcar('drGetWaveformYVec waves)
+        n = drVectorLength(car(xvecs))
+        foreach(xv xvecs
+          unless(drVectorLength(xv) == n
+            error("%s: the signals have different time points; export them from one analysis\n" name)))
+        unless(isDir(exportOutDir) createDir(exportOutDir))
+        path = sprintf(nil "%s/%s.csv" exportOutDir name)
+        port = outfile(path "w")
+        unless(port error("%s: can't write %s\n" name path))
+        fprintf(port "%s\n"
+          buildString(mapcar(lambda((s) sprintf(nil "\"%s X\",\"%s Y\"" s s)) signals) ","))
+        for(k 0 (n - 1)
+          fprintf(port "%s\n" exportRow(xvecs yvecs k)))
+        close(port)
+        printf("wrote %s: %d points, %d signals\n" path n length(signals))
+    )
+  )
+)
+
+foreach(job exportJobs exportJob(job))

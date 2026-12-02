@@ -22,9 +22,28 @@ uv run poe report-figures --only line_reg_1mA   # just one (repeatable)
 
 Regenerating with unchanged inputs gives byte-identical PDFs, so only real changes show in git.
 
+## Exporting from Cadence
+
+`cadence/export_sims.ocn` writes the CSVs from maestro's results, so they don't have to be exported by hand. It runs in Cadence on the server, not on the laptop:
+
+1. **Find each run's `psf` folder** on the server. maestro keeps one per history and point:
+   ```
+   find <your simulation dir> -type d -name psf -path '*maestro*'
+   ```
+2. **Set `exportJobs`** at the top of the script: for each CSV, its name, its psf folder, the analysis (`'tran` or `'dc`) and the signals.
+3. **List first.** With `exportListOnly = t`, load it in the Virtuoso CIW (`load("/path/to/export_sims.ocn")`). For each job it prints the analyses in that folder and every saved signal. Copy the VIN, EN and load-current names from there into `signals`. A terminal current is written as `"I:/V0/PLUS"`.
+4. **Export.** Set `exportListOnly = nil` and load it again. It writes `<exportOutDir>/<name>.csv`.
+5. **Copy the CSVs into `sim_results/`.** For example, from the laptop: `scp 'server:<exportOutDir>/*.csv' sim_results/`.
+
+Each CSV has an X and a Y column per signal, the same layout as Cadence's own "Export CSV". `make_figures.py` plots the figure's `sim_signal` (`/vout` by default), so extra signals in the file don't change the figure.
+
+The script writes every time point Spectre saved, at full precision, and doesn't resample. A smoother curve needs a finer `maxstep` or strobe period in the simulation itself.
+
+**Not verified:** Cadence isn't available here, so the script hasn't been run. The first run (list mode) is the test. If a function or path doesn't match your Virtuoso version, the error names it.
+
 ## Adding a figure
 
-1. **Export the sim from Cadence** as CSV into `sim_results/`. It needs two columns, `<signal> (<params>) X` and `<signal> (<params>) Y`, like `/vout (iload=0.001) X,/vout (iload=0.001) Y`.
+1. **Export the sim from Cadence** into `sim_results/`, with `cadence/export_sims.ocn` or by hand. Each signal needs an X and a Y column, `<signal> (<params>) X` and `<signal> (<params>) Y`, like `/vout (iload=0.001) X,/vout (iload=0.001) Y`.
    - **Units:** X in A (load-reg), V (line-reg) or s (load-tran, line-tran, enable-startup), Y in V.
    - **Transients:** one export can hold several events (`load_tran_and_en.csv` has the load steps and the enable). `sim_edges` picks the two edges a figure uses.
 2. **Pick the measured run** in `char_results/`. It must be valid: not `_INVALID`, `_SIM` or `_PARTIAL`, and `"valid": true` in `summary.json`.

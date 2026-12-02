@@ -121,6 +121,7 @@ class FigureSpec(BaseModel):
     kind: Kind
     title: str = ""
     sim: Path
+    sim_signal: str = Field("/vout", description="which signal of the sim export to plot (its VOUT)")
     measured: Path
     sim_label: str = "Simulation"
     measured_label: str = "Measured"
@@ -262,11 +263,8 @@ def _parse_header(cell: str, axis: str, path: Path) -> tuple[str, dict[str, str]
     return m["signal"].strip(), params
 
 
-def read_sim_csv(path: Path) -> SimCurve:
-    """A two-column Cadence export ('<signal> (<params>) X', '<signal> (<params>) Y').
-
-    Every value must be a finite number and X must increase strictly; anything else is an error.
-    """
+def _sim_table(path: Path) -> tuple[list[tuple[str, dict[str, str]]], list[list[str]]]:
+    """The export's waveforms (signal, params), one per X / Y column pair, and its data rows."""
     try:
         with path.open(newline="", encoding="utf-8-sig") as fh:
             rows = list(csv.reader(fh))
@@ -276,26 +274,70 @@ def read_sim_csv(path: Path) -> SimCurve:
     if len(rows) < 3:
         raise ReportInputError(f"{path}: needs a header and at least two points, has {len(rows)} rows")
     header, data = rows[0], rows[1:]
-    if len(header) != 2:
-        raise ReportInputError(f"{path}: expected 2 columns (X, Y), the header has {len(header)}")
-    sig_x, params_x = _parse_header(header[0], "X", path)
-    sig_y, params_y = _parse_header(header[1], "Y", path)
-    if (sig_x, params_x) != (sig_y, params_y):
-        raise ReportInputError(f"{path}: X and Y headers name different waveforms: {header}")
-    values = np.empty((len(data), 2))
+    if len(header) % 2:
+        raise ReportInputError(
+            f"{path}: expected pairs of columns (an X and a Y per signal), the header has {len(header)}"
+        )
+    waves = []
+    for col in range(0, len(header), 2):
+        wave_x = _parse_header(header[col], "X", path)
+        wave_y = _parse_header(header[col + 1], "Y", path)
+        if wave_x != wave_y:
+            raise ReportInputError(
+                f"{path}: X and Y headers name different waveforms: {header[col : col + 2]}"
+            )
+        if wave_x[0] in (w[0] for w in waves):
+            raise ReportInputError(f"{path}: signal {wave_x[0]} appears twice")
+        waves.append(wave_x)
     for i, row in enumerate(data, start=2):
-        if len(row) != 2:
-            raise ReportInputError(f"{path}, line {i}: expected 2 values, got {len(row)}")
+        if len(row) != len(header):
+            raise ReportInputError(f"{path}, line {i}: expected {len(header)} values, got {len(row)}")
+    return waves, data
+
+
+def sim_signals(path: Path) -> list[str]:
+    """The signals in a sim export, in column order."""
+    return [signal for signal, _ in _sim_table(path)[0]]
+
+
+def read_sim_csv(path: Path, signal: str = "/vout") -> SimCurve:
+    """One signal from a Cadence CSV export: an X and a Y column per signal, headed
+    '<signal> (<params>) X', '<signal> (<params>) Y' (the params are optional).
+
+    A trace shorter than the others is padded with empty cells, which are skipped; a row with
+    only one of its X and Y is an error. Every value must be a finite number and X must increase
+    strictly; anything else is an error.
+    """
+    waves, data = _sim_table(path)
+    names = [w[0] for w in waves]
+    if signal not in names:
+        raise ReportInputError(f"{path}: no signal {signal!r} (it has {', '.join(names)})")
+    col = 2 * names.index(signal)
+    points = []
+    for i, row in enumerate(data, start=2):
+        cx, cy = row[col].strip(), row[col + 1].strip()
+        if not cx and not cy:
+            continue
+        if not cx or not cy:
+            raise ReportInputError(f"{path}, line {i}: {signal} has half a point: {row[col : col + 2]}")
         try:
-            values[i - 2] = [float(row[0]), float(row[1])]
+            points.append((float(cx), float(cy)))
         except ValueError as e:
-            raise ReportInputError(f"{path}, line {i}: not a number: {row}") from e
+            raise ReportInputError(f"{path}, line {i}: not a number: {row[col : col + 2]}") from e
+    if len(points) < 2:
+        raise ReportInputError(f"{path}: {signal} needs at least two points, has {len(points)}")
+    values = np.array(points)
     if not np.all(np.isfinite(values)):
-        raise ReportInputError(f"{path}: has NaN or infinite values")
+        raise ReportInputError(f"{path}: {signal} has NaN or infinite values")
     x, y = values[:, 0], values[:, 1]
     if not np.all(np.diff(x) > 0):
-        raise ReportInputError(f"{path}: X must increase strictly from row to row")
-    return SimCurve(sig_x, params_x, x, y)
+        raise ReportInputError(f"{path}: {signal}'s X must increase strictly from row to row")
+    return SimCurve(signal, waves[names.index(signal)][1], x, y)
+
+
+def read_sim_for(spec: FigureSpec) -> SimCurve:
+    """The figure's sim signal (sim_signal, default /vout) from its sim file."""
+    return read_sim_csv(spec.sim, spec.sim_signal)
 
 
 # --- Measurement: an ldo-bench run folder ------------------------------------------------------
@@ -737,7 +779,7 @@ def build(specs: list[FigureSpec], out_dir: Path) -> list[Path]:
     """Read, check and draw every spec. All inputs are checked before any file is written."""
     loaded = []
     for spec in specs:
-        sim, run = read_sim_csv(spec.sim), read_run(spec.measured, spec.kind)
+        sim, run = read_sim_for(spec), read_run(spec.measured, spec.kind)
         check_pair(spec, sim, run)
         loaded.append((spec, sim, run))
     written = []

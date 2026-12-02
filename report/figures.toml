@@ -5,7 +5,9 @@
 #   kind            "load-reg", "line-reg", "load-tran", "line-tran" or "enable-startup" (the
 #                   ldo-bench test the measured run is)
 #   title           heading on the figure ("" for none); the test condition is added from the run
-#   sim             Cadence CSV export (two columns, "<signal> (...) X" and "... Y")
+#   sim             Cadence CSV export: an X and a Y column per signal ("<signal> (...) X", "... Y"),
+#                   by hand from the results browser or with cadence/export_sims.ocn
+#   sim_signal      which signal in it is VOUT (default "/vout")
 #   measured        a valid ldo-bench run folder (not _SIM, not _INVALID)
 #   sim_label       legend entry for the simulation (default "Simulation")
 #   measured_label  legend entry for the measurement (default "Measured")
