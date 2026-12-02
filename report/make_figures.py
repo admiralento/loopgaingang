@@ -25,6 +25,7 @@ import math
 import re
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -715,6 +716,10 @@ def _edge_offset(spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str) -
     return float(sv[st <= 0][-1] - (np.mean(mv[before]) if before.any() else mv[0]))
 
 
+_PENDING_LABELS: list[Callable[[], None]] = []
+"""Offset labels _own_axis has drawn but not yet placed; make_figure places them at the end."""
+
+
 def _own_axis(ax, spec: FigureSpec, d: float, *, measured, sim_line, sim_shown, xspan) -> None:
     """The sim on a right-hand axis with the same span as the left (same V/div), offset by d (V).
 
@@ -738,25 +743,8 @@ def _own_axis(ax, spec: FigureSpec, d: float, *, measured, sim_line, sim_shown, 
         (0.98, 0.96, "right", "top"),
         (0.02, 0.04, "left", "bottom"),
     ]
-
-    def crowd(c, bottom: float, top: float) -> int:
-        fx = (xs - xspan[0]) / (xspan[1] - xspan[0])
-        fy = (ys - (lo - bottom)) / (span + bottom + top)
-        x0 = c[0] - 0.4 if c[2] == "right" else c[0]
-        y0 = c[1] if c[3] == "bottom" else c[1] - 0.14
-        return int(np.sum((fx >= x0) & (fx <= x0 + 0.4) & (fy >= y0) & (fy <= y0 + 0.14)))
-
-    # 8 % padding; if every corner holds data, more room above it (on both axes alike, so the V/div
-    # stays equal) until the top corners are clear.
-    bottom = 0.08 * span
-    for top in (0.08 * span, 0.3 * span, 0.6 * span):
-        x, y, ha, va = min(corners, key=lambda c: crowd(c, bottom, top))
-        if crowd((x, y, ha, va), bottom, top) == 0:
-            break
     twin = ax.twinx()
     twin.plot(*sim_line, color=SIM_COLOR, label=_sim_line_label(spec), zorder=3)
-    ax.set_ylim(lo - bottom, hi + top)
-    twin.set_ylim(lo - bottom + d, hi + top + d)  # the same span: the same V/div on both sides
     twin.grid(False)
     twin.spines["right"].set_visible(True)
     twin.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
@@ -765,16 +753,48 @@ def _own_axis(ax, spec: FigureSpec, d: float, *, measured, sim_line, sim_shown, 
     twin.set_ylabel(f"{q}, simulation (V)", color=SIM_COLOR)
     ax.tick_params(axis="y", labelcolor=MEASURED_COLOR)
     twin.tick_params(axis="y", labelcolor=SIM_COLOR)
-    ax.text(
-        x,
-        y,
+    label = ax.text(
+        0,
+        0,
         f"right axis {'+' if d >= 0 else chr(0x2212)}{abs(d) * 1e3:.1f} mV",
         transform=ax.transAxes,
-        ha=ha,
-        va=va,
         fontsize=7.5,
         color=INK_2,
     )
+    _PENDING_LABELS.append(lambda: _place_offset_label(ax, twin, label, d, corners, xs, ys, xspan, lo, span))
+
+
+def _place_offset_label(ax, twin, label, d: float, corners, xs, ys, xspan, lo: float, span: float) -> None:
+    """Put an own-axis panel's offset label in the emptiest corner and set both y limits (V).
+
+    Runs once the whole figure is built: the label's size as a fraction of the panel is only
+    known after the layout has made room for every panel's right-hand axis.
+    """
+    ax.figure.draw_without_rendering()
+    box = label.get_window_extent()
+    w = min(1.1 * box.width / ax.bbox.width, 0.96)
+    h = min(1.3 * box.height / ax.bbox.height, 0.5)
+
+    def crowd(c, bottom: float, top: float) -> int:
+        fx = (xs - xspan[0]) / (xspan[1] - xspan[0])
+        fy = (ys - (lo - bottom)) / (span + bottom + top)
+        x0 = c[0] - w if c[2] == "right" else c[0]
+        y0 = c[1] if c[3] == "bottom" else c[1] - h
+        return int(np.sum((fx >= x0) & (fx <= x0 + w) & (fy >= y0) & (fy <= y0 + h)))
+
+    # 8 % padding; if every corner holds data, more room above it (on both axes alike, so the V/div
+    # stays equal) until the top corners are clear.
+    hi = lo + span
+    bottom = 0.08 * span
+    for top in (0.08 * span, 0.3 * span, 0.6 * span):
+        x, y, ha, va = min(corners, key=lambda c: crowd(c, bottom, top))
+        if crowd((x, y, ha, va), bottom, top) == 0:
+            break
+    ax.set_ylim(lo - bottom, hi + top)
+    twin.set_ylim(lo - bottom + d, hi + top + d)  # the same span: the same V/div on both sides
+    label.set_position((x, y))
+    label.set_horizontalalignment(ha)
+    label.set_verticalalignment(va)
 
 
 def _legend(fig, spec: FigureSpec) -> None:
@@ -867,6 +887,7 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
 def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     """The figure for one pair. DC: with zoom_x, the whole sweep (a) next to the zoom (b).
     Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it."""
+    _PENDING_LABELS.clear()
     with plt.rc_context(STYLE):
         if spec.kind in TRANSIENT_KINDS:
             fig, axes = _transient_figure(spec, sim, run)
@@ -896,6 +917,8 @@ def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
         heading = "  ·  ".join(t for t in (spec.title, cond) if t)
         if heading:
             fig.suptitle(heading, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
+        while _PENDING_LABELS:  # own-axis offset labels, now that every panel has its final size
+            _PENDING_LABELS.pop(0)()
     return fig
 
 
