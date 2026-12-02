@@ -166,10 +166,10 @@ def test_the_committed_manifest_is_valid_and_its_files_exist():
     ("toml", "message"),
     [
         (
-            '[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nzoom_vin=[1.7,1.9]\n',
-            "line-reg figures only",
+            '[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\nzoom_x=[1.7,1.9]\n',
+            "line-reg and temp-curve figures only",
         ),
-        ('[[figure]]\nname="a"\nkind="line-reg"\nsim="s"\nmeasured="m"\nzoom_vin=[1.9,1.7]\n', "low < high"),
+        ('[[figure]]\nname="a"\nkind="line-reg"\nsim="s"\nmeasured="m"\nzoom_x=[1.9,1.7]\n', "low < high"),
         ('[[figure]]\nname="a"\nkind="line-reg"\nsim="s"\nmeasured="m"\ncolour="red"\n', "colour"),
         ('[[figure]]\nname="a"\nkind="psrr"\nsim="s"\nmeasured="m"\n', "kind"),
         ('[[figure]]\nname="a b"\nkind="load-reg"\nsim="s"\nmeasured="m"\n', "name"),
@@ -221,7 +221,7 @@ def test_load_reg_x_axis_in_ma(tmp_path):
 
 
 def test_zoom_panel_shows_only_its_range(tmp_path):
-    s = spec(tmp_path, zoom_vin=(1.75, 1.9))
+    s = spec(tmp_path, zoom_x=(1.75, 1.9))
     fig = mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
     full, zoom = fig.axes
     assert len(_data_lines(full)["Measured"].get_xdata()) == 3
@@ -231,7 +231,7 @@ def test_zoom_panel_shows_only_its_range(tmp_path):
 
 
 def test_zoom_with_no_data_is_refused(tmp_path):
-    s = spec(tmp_path, zoom_vin=(2.5, 3.0))
+    s = spec(tmp_path, zoom_x=(2.5, 3.0))
     with pytest.raises(mf.ReportInputError, match="holds no"):
         mf.make_figure(s, mf.read_sim_csv(s.sim), mf.read_run(s.measured, s.kind))
 
@@ -632,3 +632,67 @@ def test_export_script_header_format_matches_the_parser():
     ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
     assert r'sprintf(nil "\"%s X\",\"%s Y\"" s s)' in ocn
     assert '"%.15g,%.15g"' in ocn
+
+
+# --- VOUT against temperature (temp-curve) ------------------------------------------------------
+TEMP_SIM = '"vout_vs_temp (temperature=27) X","vout_vs_temp (temperature=27) Y"\n-25,1.2075\n25,1.2051\n75,1.2015\n125,1.1970\n'
+
+
+def temp_run(tmp_path: Path, name: str = "20261121-200121_JAFWAK_temp-curve") -> Path:
+    """A saved temp-curve run: curve.csv (one row per temperature bin) and the settings in meta.json."""
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "meta.json").write_text(
+        json.dumps({"test": "temp-curve", "sim": False, "curve_settings": {"vin": 1.8}})
+    )
+    (folder / "summary.json").write_text(json.dumps({"valid": True, "issues": []}))
+    rows = ["bin_c,temp_c,vref_v,vout_v,n"] + [
+        f"{b},{b + 0.1},{1.196 + b * 1e-5},{1.1961 + b * 2e-5},10" for b in (40.0, 13.0, 25.0, 60.0)
+    ]
+    (folder / "curve.csv").write_text("\n".join(rows) + "\n")
+    return folder
+
+
+def temp_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    fields = {
+        "name": "temp",
+        "kind": "temp-curve",
+        "sim": sim_csv(tmp_path, TEMP_SIM, "temp.csv"),
+        "sim_signal": "vout_vs_temp",
+        "measured": temp_run(tmp_path),
+    } | kw
+    return mf.FigureSpec(**fields)
+
+
+def test_temp_curve_plots_vout_against_the_measured_temperature(tmp_path):
+    s = temp_spec(tmp_path, zoom_x=(10, 65))
+    sim, run = mf.read_sim_for(s), mf.read_run(s.measured, s.kind)
+    mf.check_pair(s, sim, run)
+    assert run.x.tolist() == [13.1, 25.1, 40.1, 60.1]  # temp_c (the bin's mean), sorted
+    fig = mf.make_figure(s, sim, run)
+    full, zoom = fig.axes
+    lines = _data_lines(full)
+    assert np.array_equal(lines["Simulation"].get_ydata(), sim.y)
+    assert np.array_equal(lines["Measured"].get_ydata(), run.vout)  # curve.csv's vout_v, untouched
+    assert full.get_xlabel() == "Temperature (°C)"
+    assert (
+        full.get_title(loc="left") == "(a) Simulated range"
+        and zoom.get_title(loc="left") == "(b) Measured range"
+    )
+    assert zoom.get_xlim() == (10, 65)
+    assert "1.80 V" in fig.get_suptitle()  # VIN from the run's curve settings
+    assert full.get_legend() is None and len(fig.legends) == 1  # under the figure, clear of the data
+
+
+def test_temp_sim_must_be_in_celsius(tmp_path):
+    kelvin = '"vout_vs_temp X","vout_vs_temp Y"\n248.15,1.2075\n298.15,1.2051\n398.15,1.1970\n'  # K, not °C
+    s = temp_spec(tmp_path, sim=sim_csv(tmp_path, kelvin, "k.csv"))
+    with pytest.raises(mf.ReportInputError, match="°C"):
+        mf.check_pair(s, mf.read_sim_for(s), mf.read_run(s.measured, s.kind))
+
+
+def test_temp_run_without_its_curve_is_refused(tmp_path):
+    folder = temp_run(tmp_path)
+    (folder / "curve.csv").unlink()
+    with pytest.raises(mf.ReportInputError, match=r"missing curve\.csv"):
+        mf.read_run(folder, "temp-curve")

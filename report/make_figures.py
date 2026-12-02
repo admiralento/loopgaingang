@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
-Kind = Literal["load-reg", "line-reg", "load-tran", "line-tran", "enable-startup"]
+Kind = Literal["load-reg", "line-reg", "temp-curve", "load-tran", "line-tran", "enable-startup"]
 TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
 Span = tuple[float, float]
 
@@ -90,6 +90,7 @@ VOUT_LABEL = r"$V_{OUT}$ (V)"
 X_LABELS: dict[str, str] = {
     "load-reg": r"$I_{LOAD}$ (mA)",
     "line-reg": r"$V_{IN}$ (V)",
+    "temp-curve": "Temperature (°C)",
     "load-tran": "Time from the load step",
     "line-tran": "Time from the VIN step",
     "enable-startup": "Time from the enable edge",
@@ -102,6 +103,11 @@ VOUT_MOVES = {
     "load-tran": {"rising": "down", "falling": "up"},
     "line-tran": {"rising": "up", "falling": "down"},
     "enable-startup": {"rising": "up", "falling": "down"},
+}
+# DC figures with zoom_x: the two panel titles.
+ZOOM_TITLES = {
+    "line-reg": ("(a) Full sweep", "(b) In regulation"),
+    "temp-curve": ("(a) Simulated range", "(b) Measured range"),
 }
 ROW_HEIGHT_IN = 2.6  # transient figures: one row per edge
 TICK_STEPS = [1, 2, 5, 10]  # ticks at 1-2-5 multiples only (no 2.5), so decimals match across figures
@@ -125,8 +131,10 @@ class FigureSpec(BaseModel):
     measured: Path
     sim_label: str = "Simulation"
     measured_label: str = "Measured"
-    zoom_vin: tuple[float, float] | None = Field(
-        None, description="line-reg only: a second panel over this VIN range (V), e.g. in regulation"
+    zoom_x: tuple[float, float] | None = Field(
+        None,
+        description="line-reg / temp-curve: a second panel over this x range (V or °C), e.g. in "
+        "regulation, or the measured temperatures",
     )
     vout_range: tuple[float, float] | None = Field(
         None,
@@ -161,12 +169,12 @@ class FigureSpec(BaseModel):
 
     @model_validator(mode="after")
     def _zoom(self) -> FigureSpec:
-        if self.zoom_vin is not None:
-            if self.kind != "line-reg":
-                raise ValueError("zoom_vin is for line-reg figures only")
-            lo, hi = self.zoom_vin
+        if self.zoom_x is not None:
+            if self.kind not in ZOOM_TITLES:
+                raise ValueError("zoom_x is for line-reg and temp-curve figures only")
+            lo, hi = self.zoom_x
             if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
-                raise ValueError(f"zoom_vin must be [low, high] with low < high, got {self.zoom_vin}")
+                raise ValueError(f"zoom_x must be [low, high] with low < high, got {self.zoom_x}")
         if self.vout_range is not None and not self.vout_range[0] < self.vout_range[1]:
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
         transient = self.kind in TRANSIENT_KINDS
@@ -356,10 +364,17 @@ class MeasuredRun:
     summary: dict
     x: np.ndarray
     vout: np.ndarray
+    meta: dict = field(default_factory=dict)
     edges: dict[str, list[tuple[np.ndarray, np.ndarray]]] = field(default_factory=dict)
 
 
-_X_COLUMN = {"load-reg": "i_est_a", "line-reg": "vin_v"}
+# DC tests: the file with the points, and its x column. temp-curve: one row per temperature bin,
+# the mean of the runs in it (temp_c is the bin's mean TMP235 temperature, vout_v its mean VOUT).
+_DC_DATA = {
+    "load-reg": ("data.csv", "i_est_a"),
+    "line-reg": ("data.csv", "vin_v"),
+    "temp-curve": ("curve.csv", "temp_c"),
+}
 
 
 def _read_json(path: Path) -> dict:
@@ -387,23 +402,23 @@ def read_run(folder: Path, kind: Kind) -> MeasuredRun:
         raise ReportInputError(f"{folder.name}: not a valid run: {summary.get('issues')}")
     if kind in TRANSIENT_KINDS:
         return _read_transient(folder, kind, summary)
+    data_file, xcol = _DC_DATA[kind]
     try:
-        with (folder / "data.csv").open(newline="", encoding="utf-8") as fh:
+        with (folder / data_file).open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
     except FileNotFoundError as e:
-        raise ReportInputError(f"missing data.csv in {folder}") from e
-    xcol = _X_COLUMN[kind]
+        raise ReportInputError(f"missing {data_file} in {folder}") from e
     try:
         x = np.array([float(r[xcol]) for r in rows])
         v = np.array([float(r["vout_v"]) for r in rows])
     except (KeyError, TypeError, ValueError) as e:
         raise ReportInputError(
-            f"{folder.name}/data.csv: needs numeric {xcol} and vout_v columns ({e})"
+            f"{folder.name}/{data_file}: needs numeric {xcol} and vout_v columns ({e})"
         ) from e
     if len(x) < 2 or not (np.all(np.isfinite(x)) and np.all(np.isfinite(v))):
-        raise ReportInputError(f"{folder.name}/data.csv: needs at least two finite points")
+        raise ReportInputError(f"{folder.name}/{data_file}: needs at least two finite points")
     order = np.argsort(x, kind="stable")
-    return MeasuredRun(folder, kind, summary, x[order], v[order])
+    return MeasuredRun(folder, kind, summary, x[order], v[order], meta)
 
 
 def _read_capture(folder: Path, name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -454,7 +469,7 @@ def _read_transient(folder: Path, kind: Kind, summary: dict) -> MeasuredRun:
             captures.append(_read_capture(folder, f"waveform_long_{edge}.csv"))
         edges[edge] = captures
     empty = np.array([])
-    return MeasuredRun(folder, kind, summary, empty, empty, edges)
+    return MeasuredRun(folder, kind, summary, empty, empty, edges=edges)
 
 
 def _with_neighbours(t: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -520,6 +535,11 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     """Refuse pairs that don't describe the same conditions (as far as the files say)."""
     if spec.kind in TRANSIENT_KINDS:
         _check_transient(spec, sim, run)
+    elif spec.kind == "temp-curve":
+        if sim.x.min() < -100 or sim.x.max() > 250:
+            raise ReportInputError(
+                f"{spec.sim.name}: X should be the temperature in °C, got {sim.x.min():g} to {sim.x.max():g}"
+            )
     elif spec.kind == "load-reg":
         if sim.x.min() < 0 or sim.x.max() > 1:
             raise ReportInputError(
@@ -552,6 +572,9 @@ def _conditions(kind: Kind, run: MeasuredRun) -> str:
         return rf"$V_{{IN}}$ = {s['vin_set']:.2f} V"
     if kind == "line-reg" and isinstance(s.get("i_load_a"), int | float):
         return rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA"
+    vin = (run.meta.get("curve_settings") or {}).get("vin")
+    if kind == "temp-curve" and isinstance(vin, int | float):
+        return rf"$V_{{IN}}$ = {vin:.2f} V"
     parts = []
     if kind in ("load-tran", "enable-startup") and isinstance(s.get("vin"), int | float):
         parts.append(rf"$V_{{IN}}$ = {s['vin']:.2f} V")
@@ -715,7 +738,7 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         sel_s = (sx >= xlim[0] - 1e-9) & (sx <= xlim[1] + 1e-9)
         sel_m = (mx >= xlim[0] - 1e-9) & (mx <= xlim[1] + 1e-9)
         if not sel_s.any() or not sel_m.any():
-            raise ReportInputError(f"{spec.name}: zoom_vin {xlim} holds no simulated or no measured points")
+            raise ReportInputError(f"{spec.name}: zoom_x {xlim} holds no simulated or no measured points")
         sx, sy, mx, my = sx[sel_s], sy[sel_s], mx[sel_m], my[sel_m]
     ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     ax.plot(
@@ -727,27 +750,29 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     if xlim is not None:
         ax.set_xlim(*xlim)
-    ax.legend(loc="best")
+    if spec.kind != "temp-curve":  # temp-curve: the curves cross the whole panel; legend under it
+        ax.legend(loc="best")
 
 
 def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
-    """The figure for one pair. DC: with zoom_vin, the whole sweep (a) next to the zoom (b).
+    """The figure for one pair. DC: with zoom_x, the whole sweep (a) next to the zoom (b).
     Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it."""
     with plt.rc_context(STYLE):
         if spec.kind in TRANSIENT_KINDS:
             fig, axes = _transient_figure(spec, sim, run)
-        elif spec.zoom_vin is None:
+        elif spec.zoom_x is None:
             fig, ax = plt.subplots(figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
             _draw(ax, spec, sim, run, None)
             axes = [ax]
         else:
             fig, axes = plt.subplots(1, 2, figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
             _draw(axes[0], spec, sim, run, None)
-            _draw(axes[1], spec, sim, run, spec.zoom_vin)
-            axes[0].axvspan(*spec.zoom_vin, color=GRID, alpha=0.5, lw=0, zorder=0)
-            axes[0].set_title("(a) Full sweep", fontweight="normal")
-            axes[1].set_title("(b) In regulation", fontweight="normal")
-            axes[1].get_legend().remove()  # one legend is enough
+            _draw(axes[1], spec, sim, run, spec.zoom_x)
+            axes[0].axvspan(*spec.zoom_x, color=GRID, alpha=0.5, lw=0, zorder=0)
+            for ax, title in zip(axes, ZOOM_TITLES[spec.kind], strict=True):
+                ax.set_title(title, fontweight="normal")
+            if axes[1].get_legend() is not None:
+                axes[1].get_legend().remove()  # one legend is enough
         if spec.vout_range is not None:
             lo, hi = spec.vout_range
             shown = [v for v in (sim.y, run.vout) if len(v)]
@@ -755,6 +780,8 @@ def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
                 plt.close(fig)
                 raise ReportInputError(f"{spec.name}: vout_range {spec.vout_range} would cut off data")
             axes[0].set_ylim(lo, hi)
+        if spec.kind == "temp-curve":
+            _legend(fig, spec)
         cond = _conditions(spec.kind, run)
         heading = "  ·  ".join(t for t in (spec.title, cond) if t)
         if heading:

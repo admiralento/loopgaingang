@@ -2,7 +2,7 @@
 # Paths are relative to this file. Draw them with `uv run poe report-figures` (from ldo_bench/).
 #
 #   name            output file name: figures/<name>.pdf and .png
-#   kind            "load-reg", "line-reg", "load-tran", "line-tran" or "enable-startup" (the
+#   kind            "load-reg", "line-reg", "temp-curve", "load-tran", "line-tran" or "enable-startup" (the
 #                   ldo-bench test the measured run is)
 #   title           heading on the figure ("" for none); the test condition is added from the run
 #   sim             Cadence CSV export: an X and a Y column per signal ("<signal> (...) X", "... Y"),
@@ -11,7 +11,7 @@
 #   measured        a valid ldo-bench run folder (not _SIM, not _INVALID)
 #   sim_label       legend entry for the simulation (default "Simulation")
 #   measured_label  legend entry for the measurement (default "Measured")
-#   zoom_vin        line-reg only: [low, high] V, a second panel over that VIN range
+#   zoom_x          line-reg, temp-curve: [low, high] (V or °C), a second panel over that x range
 #   vout_range      DC only: [low, high] V for the main panel's VOUT axis (same on related
 #                   figures); refused if it would cut off any data
 #   sim_edges       transients: [rising, falling], the sim time (s) of each edge (load-tran: load
@@ -42,7 +42,7 @@ sim = "../sim_results/line_reg_1mA.csv"
 measured = "../char_results/20261117-181032_JAFWAK_line-reg"
 sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
-zoom_vin = [1.7, 1.9]
+zoom_x = [1.7, 1.9]
 vout_range = [0.75, 1.25]
 
 [[figure]]
@@ -53,7 +53,7 @@ sim = "../sim_results/line_reg_20mA.csv"
 measured = "../char_results/20261117-175623_JAFWAK_line-reg"
 sim_label = "Simulation (TT)"
 measured_label = "Measured (JAFWAK)"
-zoom_vin = [1.7, 1.9]
+zoom_x = [1.7, 1.9]
 vout_range = [0.75, 1.25]
 
 [[figure]]
@@ -106,3 +106,14 @@ sim_edges = [0.202, 0.2070065]
 window_us = [-1000, 5000]
 zoom_us = [-20, 100]
 sim_axis = "own"
+
+[[figure]]
+name = "temp"
+kind = "temp-curve"
+title = "VOUT against temperature"
+sim = "../sim_results/temp.csv"
+sim_signal = "vout_vs_temp"    # the sim's VOUT, as named in its export
+measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and hot runs joined
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, TMP235 on the board)"
+zoom_x = [10, 65]              # the measured range, 13 to 60 °C
