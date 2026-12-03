@@ -5,7 +5,7 @@
 #   Scope 1+      -> VOUT,  1- -> GND
 #   Scope 2+      -> VIN (DC tests) / B4 (load tran) / VIN (line tran),  2- -> GND
 #   W1            -> VIN_FG SMA (J3) -> BUF634 -> VIN   (line tran only; JP4 to buffer)
-#   PSU (E3648A)  -> VIN_DC (JP4 to DC), or VS_BUFF during line tran
+#   PSU (E3648A)  -> VIN_DC (JP4 to DC), or VS_BUFF during line tran; OUT2 -> VS_BUFF during temp
 
 [dut]
 name = "JAFWAK"
@@ -45,6 +45,11 @@ parity = "even"              # bench meter is set to EVEN: 7 BITS ("none" = NONE
 nplc = 10                    # integration time (power-line cycles): 10 = ~0.2 s/reading, low noise
 samples = 1                  # readings averaged per point
 
+[sa]                         # HP 8591E spectrum analyzer on GPIB (UsbGpib adapter); sa-check: CAL OUT -> INPUT
+enabled = true
+resource = ""                # "" = find it on VISA by ID?. On the bench (2026-11-20): USB0::1003::8293::HP8591E::0::INSTR
+cal_tolerance_db = 1.0       # calibrator within this of -20 dBm (not from the datasheet yet)
+
 [xscope]                     # Agilent 54621A on RS-232: cross-check of every transient edge (optional)
 enabled = true               # false, or --no-xscope, to use the AD2 only
 resource = ""                # "" = search GPIB/USB/RS-232. Or GPIB0::7::INSTR, prologix:COM5:7, serial:COM4
@@ -57,10 +62,10 @@ points = 2000
 
 [loadbank]
 # Binary-weighted load cell (load_cell.kicad_sch), B0 = LSB. Refitted 2026-11-14 for a 1-20 mA sweep
-# (load_cell.kicad_sch still shows the old 250 / 125 / 62.5 / 31.6 / 15.4 ohm).
+# (the schematic shows these values since "New R vals", 71b7ee1).
 # Current per bit at 1.2 V: 1.00, 1.76, 3.64, 8.00, 14.63 mA  (all on: ~29 mA; code 22 = 20.04 mA is the top allowed)
 dio_pins = [0, 1, 2, 3, 4]
-resistors = [1200.0, 680.0, 330.0, 150.0, 82.0]   # B0..B4 (R20, R19, R17/R18, R16, R15 on the schematic)
+resistors = [1200.0, 680.0, 330.0, 150.0, 82.0]   # B0..B4 (R20, R19, R18, R16, R15 on the schematic)
 switch_resistance = 0.0      # FDV305N Rds(on) (ohm), if you want it in the current estimate
 active_high = true
 
@@ -100,7 +105,7 @@ high_current = true          # up to 20.04 mA: psu.high_current_limit
 [line_reg]
 vin_start = 1.25
 vin_stop = 1.9               # = dut.vin_max
-vin_step = 0.05
+vin_step = 0.01
 load_code = 22               # 20.04 mA (B1 + B2 + B4)
 high_current = true          # psu.high_current_limit
 
@@ -112,13 +117,47 @@ load_code = 0
 vref_nominal = 1.204         # simulated BGR output; the board measured 1.17 V (2026-11-07)
 drop_fraction = 0.01         # BGR minimum VIN: VREF 1 % below its value at vin_high
 
-[temp]                       # TMP235 (TEMP, TP7) on AD2 scope 2 via J13 pin 5, VREF (TP3) on the DMM, VOUT on scope 1
+[temp]                       # TMP235 (TEMP, TP7) on AD2 scope 2 via J13 pin 5, VREF (TP3) on the DMM, VOUT on scope 1; VS_BUFF from PSU OUT2
 vin = 1.8
 load_code = 1                # 1.0 mA (B0, 1.2 kOhm) as in the first plan; no resistor on J5 needed
 interval = 2.0               # s between samples
 duration = 1800              # s (max 2 h); Ctrl-C ends the log early and keeps the data
 stable_window = 30           # s: a plateau is T within stable_delta for this long (first plan 3.10)
 stable_delta = 0.5           # C
+vs_buff_source = "external"  # VS_BUFF (TMP235, U2) on a separate supply by hand, both runs (2026-11-21); "psu" = OUT2
+vs_buff_v = 5.0              # with "psu": PSU OUT2 + -> VS_BUFF (J4), OUT2 - -> GND
+vs_buff_channel = 2
+vs_buff_current_limit = 0.1  # A on OUT2 (approved 2026-11-21)
+vs_buff_ovp = 5.5            # OUT2 OVP (approved 2026-11-21)
+vs_buff_max_current = 0.03   # A: more once up means a miswire or short; OUT2 comes down and the run stops
+# curve.csv (VREF against T; temp-curve)
+curve_bin = 0.5              # C
+max_rate = 1.5               # C/min: faster samples stay out of the curve (sensor lag); above heater.rate (1 C/min)
+rate_window = 60             # s
+misread_tolerance = 0.005    # V: VREF (DMM) off VOUT (AD2) by more than usual = a DMM misread, left out and listed
+misread_max_fraction = 0.01  # more than 1 % misreads = a setup issue (_INVALID)
+
+[heater]                     # temp --heater: 1 Ohm 10 W ceramic resistor on PSU OUT2, on U1 and the TMP235 (paper between)
+channel = 2
+voltage_range = "LOW"        # OUT2 8 V / 5 A range (above 2.5 A)
+resistance = 1.0             # ohm, nominal
+r_min = 0.5                  # the 0.2 V check: outside 0.5..2 Ohm stops the run (OUT2 still on VS_BUFF reads kOhm)
+r_max = 2.0
+check_v = 0.2
+max_power = 9.0              # W (approved 2026-11-21)
+v_max = 3.0                  # V (approved 2026-11-21)
+current_limit = 3.2          # A (approved 2026-11-21)
+ovp = 3.5                    # V (approved 2026-11-21)
+rate = 1.0                   # C/min up and down (approved 2026-11-21)
+t_high = 60.0                # C, top of the ramp (approved 2026-11-21)
+hold = 300                   # s at t_high
+end_above_start = 2.0        # C: the down ramp ends here above the start
+t_cutoff = 70.0              # C: heater off, run stops (approved 2026-11-21)
+kp = 1.5                     # W/C   (PI gains: tuned on the simulator only)
+ki = 0.01                    # W/(C s)
+stall_window = 180           # s: target 3 C ahead for 3 min and T rose < 1 C = heater not on the board
+stall_error = 3.0
+stall_rise = 1.0
 
 [load_tran]
 vin = 1.8
@@ -134,11 +173,10 @@ edges = ["rising", "falling"]
 [buffer]                     # U2 reworked (2026-11-13): V- on -5 V, so the buffer tests run on a split supply
 v_minus = 5.0                # PSU OUT2 wired reversed: OUT2 + -> GND, OUT2 - -> U2 pin 4 (-5 V)
 channel = 2
-current_limit = 0.02         # A on the -5 V rail (BUF634 low-Iq mode: ~1.5-2.3 mA)
+current_limit = 0.02         # A on the -5 V rail; U2 in wide-BW mode since 2026-11-19 (BW to V-): IQ 8.5 mA typ, 12 mA max
 rail_current_limit = 0.1     # A on VS_BUFF (OUT1) while the buffer runs (approved 2026-11-13)
 ramp_step = 0.1              # V: the two rails ramp together in these steps, VIN read after each
 vin_window = [-0.1, 0.3]     # V on VIN while the rails ramp with W1 at 0 V; outside it everything comes down
-v_plus = 5.0                 # V on VS_BUFF for buffer-check
 
 [line_tran]                  # W1 -> VIN_FG SMA -> BUF634 -> VIN (JP4 to the buffer), PSU on VS_BUFF
 psu_voltage = 5.0            # on VS_BUFF (not VIN!); >= vin_high + buffer_headroom
@@ -151,6 +189,9 @@ n_samples = 8192
 pre_trigger = 0.2
 averages = 16
 edges = ["rising", "falling"]
+w1_max = 1.95                # V: W1 may go this high in line-tran only (U2 ~5 ohm under load); VIN still stops at vin_max (approved 2026-11-19)
+settle_window = 20e-3        # s: each edge's second, long capture, until VOUT is flat at its new level (plot_full.png)
+square_hz = 20               # W1 a square between the two levels (the AD2's DC level moves with tau ~2 ms); --dc-steps for DC
 
 [board]                      # every wiring line names these: silkscreen label + connector pin (PCB file, 2026-11-13)
 vin_dc = "VIN_DC (J7)"
@@ -255,6 +296,9 @@ points_per_decade = 3
 load_code = 22               # 20.04 mA (B1 + B2 + B4)
 averages = 4                 # captures per frequency, averaged coherently
 cycles = 20                  # min sine cycles per capture (8192 samples, up to 100 MS/s)
+meter = "ad2"                # or "sa" (--meter sa): VOUT from the 8591E through U4 / J9 / DC block from sa_from up
+sa_from = 30e3               # Hz: below it the 8591E's LO feedthrough swamps VOUT; the sa-path-cal curve is checked to 100 kHz
+sa_path_tolerance_db = 2.0   # dB, AD2 vs 8591E where both read VOUT (default 1). Set 2026-11-20 (Alek): 46 kHz disagreed by 1.66 dB, cause not known
 
 [split_rails]                # line-reg --split-rails: dropout "Method B", BGR_VDD / OTA_VDD on PSU OUT2
 psu_channel = 2              # OUT2 + -> J1 pin 1 (BGR_VDD) and J1 pin 13 (OTA_VDD), OUT2 - -> GND; jumpers 1-3 / 13-15 out

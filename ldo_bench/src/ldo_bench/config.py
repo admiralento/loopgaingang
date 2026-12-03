@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # AD2 limits
 AD2_DIO_PINS = 16  # DIO 0..15
 AD2_WAVEGEN_MAX_V = 5.0  # highest wavegen output used for VIN (V)
+W1_MAX_ABOVE_VIN_MAX = 0.2  # V: line_tran.w1_max may sit at most this far above dut.vin_max
 AD2_MAX_SAMPLE_RATE = 100e6  # scope sample rate ceiling (Hz)
 
 
@@ -114,7 +115,7 @@ class PsuConfig(_Instrument):
         gt=0,
         description=(
             "The PSU is never programmed above this (V). Usually equals dut.vin_max; it is higher only "
-            "when the PSU powers the buffer rail (line-tran, psrr, buffer-check)."
+            "when the PSU powers the buffer rail (line-tran, psrr)."
         ),
     )
     idle_voltage: float | None = Field(
@@ -197,6 +198,37 @@ class DmmConfig(_Instrument):
     nplc: Literal[0.02, 0.2, 1, 10, 100] = Field(10, description="Integration time in power-line cycles")
     range: float | None = Field(None, gt=0, description="Fixed DCV range (V); None = auto range")
     samples: int = Field(1, ge=1, description="Readings averaged per point")
+
+
+class SaConfig(_Model):
+    """[sa]: the HP 8591E spectrum analyzer (8590 E-series) on GPIB, and what `sa-check` expects of it.
+
+    `sa-check` measures the analyzer's own calibrator: CAL OUT cabled to the INPUT, nothing else. It
+    exercises every command the driver uses and checks the amplitude reading before PSRR relies on it.
+    """
+
+    enabled: bool = Field(True, description="false = don't use the spectrum analyzer")
+    resource: str = Field(
+        "",
+        description="'' = find it on VISA (GPIB / USB: it answers ID?, not *IDN?). Or 'USB0::...::INSTR', "
+        "'GPIB0::18::INSTR', 'prologix:COM5:18'",
+    )
+    timeout: float = Field(
+        5.0, gt=0, description="Reply timeout for ordinary commands (s); sweeps get longer"
+    )
+    cal_frequency: float = Field(300e6, gt=0, description="CAL OUT frequency (Hz)")
+    cal_level: float = Field(-20.0, description="CAL OUT level (dBm)")
+    cal_tolerance_db: float = Field(
+        1.0,
+        gt=0,
+        description="sa-check: the calibrator must read within this of cal_level (dB). Not from the "
+        "datasheet (not read yet): tighten it once its CAL OUT accuracy is known",
+    )
+    cal_span: float = Field(1e6, gt=0, description="sa-check: span around CAL OUT (Hz)")
+    cal_rbw: float = Field(3e3, gt=0, description="sa-check: RBW for the calibrator (Hz)")
+    floor_frequency: float = Field(
+        1e6, gt=0, description="sa-check: where the noise floor is read, no tone there (Hz)"
+    )
 
 
 class XScopeConfig(_Instrument):
@@ -573,6 +605,111 @@ class TempConfig(_Model):
         0.2, gt=0, lt=1, description="VREF must stay within this fraction of vref_nominal"
     )
     psu_readback: bool = Field(True, description="Also record the supply current (~0.4 s per sample)")
+    # VS_BUFF (J4) powers the TMP235 (2.3-5.5 V) and U2 (the BUF634): a separate supply set by hand
+    # ("external"), or the PSU's other output ("psu", set by the run; not with --heater, which needs it)
+    vs_buff_source: Literal["external", "psu"] = Field(
+        "external", description="What powers VS_BUFF: a separate supply by hand, or the PSU's other output"
+    )
+    vs_buff_v: float = Field(5.0, gt=0, description="PSU's other output on VS_BUFF (V), at most psu.v_max")
+    vs_buff_channel: int = Field(2, ge=1, le=2, description="PSU output on VS_BUFF (not psu.channel)")
+    vs_buff_current_limit: float = Field(
+        0.1, gt=0, description="Current limit on that output (A) (approved 2026-11-21)"
+    )
+    vs_buff_ovp: float | None = Field(5.5, gt=0, description="OVP on that output (V), above vs_buff_v")
+    vs_buff_max_current: float = Field(
+        0.03,
+        gt=0,
+        description=(
+            "More than this (A) from VS_BUFF once it is up (U2 draws up to ~15 mA, the TMP235 ~10 uA) "
+            "means a miswire or a short: VS_BUFF comes down and the run stops"
+        ),
+    )
+    # the VREF-against-temperature curve (procedures/temp_curve.py, curve.csv)
+    curve_bin: float = Field(0.5, gt=0, description="Temperature bin width for curve.csv (C)")
+    max_rate: float = Field(
+        1.5,
+        gt=0,
+        description="Samples ramping faster than this (C/min) stay out of the curve (sensor lag); above heater.rate",
+    )
+    rate_window: float = Field(
+        60.0, gt=0, description="Each sample's rate is a line fit over this window (s)"
+    )
+    direction_threshold: float = Field(
+        0.05, gt=0, description="Slower than this (C/min) counts as steady, not heating or cooling"
+    )
+    misread_tolerance: float = Field(
+        0.005,
+        gt=0,
+        description="VREF (DMM) off VOUT (AD2) by this much more than usual (V) is a DMM misread",
+    )
+    misread_max_fraction: float = Field(
+        0.01, gt=0, lt=1, description="More misreads than this fraction of the samples is a setup issue"
+    )
+    spread_note: float = Field(
+        0.5e-3, gt=0, description="A bin whose VREF spread (std) is above this (V) gets a note"
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> TempConfig:
+        if self.vs_buff_ovp is not None and self.vs_buff_ovp <= self.vs_buff_v:
+            raise ValueError("temp.vs_buff_ovp must be above temp.vs_buff_v")
+        return self
+
+
+class HeaterConfig(_Model):
+    """[heater] (temp --heater): a power resistor on the PSU's other output heats U1 and the TMP235.
+
+    The run checks the heater's resistance at check_v, then a PI loop on the TMP235 reading follows a
+    target that ramps at `rate` from the starting temperature up to t_high, holds `hold`, and ramps
+    back down to the start + end_above_start; then the heater is off and the run ends. Above t_cutoff,
+    a TMP235 reading outside temp.temp_min..temp_max, or no rise while the target is stall_error
+    ahead for stall_window, the heater goes to 0 and the run stops. The outputs switch on and off
+    together, so the heater is never on without VIN, and every shutdown turns it off.
+    Limits approved 2026-11-21: 9 W, 3.0 V, 3.2 A, OVP 3.5 V, 60 C target, 70 C cutoff, 1 C/min.
+    """
+
+    channel: int = Field(2, ge=1, le=2, description="PSU output on the heater (not psu.channel)")
+    voltage_range: Literal["LOW", "HIGH"] | None = Field(
+        "LOW", description="That output's range (E3648A LOW: 8 V / 5 A, needed above 2.5 A)"
+    )
+    resistance: float = Field(1.0, gt=0, description="The heater's nominal resistance (ohm)")
+    r_min: float = Field(0.5, gt=0, description="Measured below this (ohm): a short; the run stops")
+    r_max: float = Field(2.0, gt=0, description="Measured above this (ohm): not the heater; the run stops")
+    check_v: float = Field(0.2, gt=0, description="Voltage for the resistance check (V)")
+    max_power: float = Field(9.0, gt=0, description="Never more than this into the heater (W)")
+    v_max: float = Field(3.0, gt=0, description="Never more than this on the heater (V)")
+    current_limit: float = Field(3.2, gt=0, description="Current limit on the heater's output (A)")
+    ovp: float | None = Field(3.5, gt=0, description="OVP on the heater's output (V), above v_max")
+    rate: float = Field(1.0, gt=0, description="Target ramp rate up and down (C/min)")
+    t_high: float = Field(60.0, description="Top of the ramp (C)")
+    hold: float = Field(300.0, ge=0, description="Time at t_high (s)")
+    end_above_start: float = Field(2.0, ge=0, description="The down ramp ends this far above the start (C)")
+    t_cutoff: float = Field(
+        70.0, description="A TMP235 reading above this (C) turns the heater off and stops"
+    )
+    kp: float = Field(1.5, ge=0, description="Proportional gain (W/C)")
+    ki: float = Field(0.01, ge=0, description="Integral gain (W/(C s))")
+    stall_window: float = Field(180.0, gt=0, description="No-rise check window (s)")
+    stall_error: float = Field(
+        3.0, gt=0, description="The target this far ahead (C) for the whole window ..."
+    )
+    stall_rise: float = Field(1.0, gt=0, description="... and T rose less than this (C): stop")
+
+    @model_validator(mode="after")
+    def _check(self) -> HeaterConfig:
+        if not self.r_min < self.resistance < self.r_max:
+            raise ValueError("heater.resistance must be between heater.r_min and heater.r_max")
+        if self.check_v >= self.v_max:
+            raise ValueError("heater.check_v must be below heater.v_max")
+        if self.ovp is not None and self.ovp <= self.v_max:
+            raise ValueError("heater.ovp must be above heater.v_max")
+        if self.current_limit * self.resistance < min(self.v_max, (self.max_power * self.resistance) ** 0.5):
+            raise ValueError(
+                "heater.current_limit is too low to reach max_power / v_max at the nominal resistance"
+            )
+        if self.t_high >= self.t_cutoff:
+            raise ValueError("heater.t_high must be below heater.t_cutoff")
+        return self
 
 
 class TransientCaptureConfig(_Model):
@@ -934,7 +1071,7 @@ class IqConfig(_Model):
 
 
 class BufferConfig(_Model):
-    """[buffer]: the reworked injection buffer (JAFWAK U2) on a split supply, for line-tran, psrr and buffer-check.
+    """[buffer]: the reworked injection buffer (JAFWAK U2) on a split supply, for line-tran and psrr.
 
     After the rework U2's V- (pin 4) is on a negative rail, so its output can reach 0 V and the
     1.7-1.9 V VIN range. The PSU's other output, wired reversed (OUT+ to GND, OUT- to U2 pin 4),
@@ -967,21 +1104,6 @@ class BufferConfig(_Model):
             "first bring-up plan). Outside it the rails come down and the run stops"
         ),
     )
-    v_plus: float = Field(5.0, gt=0, description="VS_BUFF for buffer-check (V)")
-    check_levels: list[float] = Field(
-        [1.7, 1.8, 1.85],
-        min_length=2,
-        description=(
-            "buffer-check: DC levels to reach on JP4 pin 1 (V). W1 is capped at dut.vin_max, so 1.90 V is only "
-            "reachable if U2's offset is positive; line-tran and psrr go up to 1.85 V"
-        ),
-    )
-    check_peak_max: float = Field(
-        1.95, gt=0, description="buffer-check: nothing on JP4 pin 1 may exceed this (V)"
-    )
-    check_sine_frequency: float = Field(1e4, gt=0, description="buffer-check: sine frequency (Hz)")
-    check_sine_dc: float = Field(1.8, gt=0, description="buffer-check: sine centre on JP4 pin 1 (V)")
-    check_sine_amplitude: float = Field(0.05, gt=0, description="buffer-check: sine amplitude (V peak)")
 
     @model_validator(mode="after")
     def _check(self) -> BufferConfig:
@@ -1036,9 +1158,44 @@ class PsrrConfig(BufferProofConfig):
         2.0, ge=0, description="Required psu_voltage - VIN peak margin for the BUF634 (V)"
     )
     timeout: float = Field(10.0, gt=0, description="Max wait for one AD2 trigger (s)")
+    meter: Literal["ad2", "sa"] = Field(
+        "ad2",
+        description="VOUT from the AD2's sine fit, or (sa) from the HP 8591E through U4 / J9 from sa_from up",
+    )
+    sa_from: float = Field(
+        30e3,
+        ge=9e3,
+        description="meter = sa: the 8591E reads VOUT from here up (Hz). Below ~30 kHz its LO feedthrough near "
+        "0 Hz swamps VOUT's tens-of-uV tones (bench 2026-11-20); the AD2 measures VOUT there",
+    )
+    sa_cal_to: float = Field(
+        100e3,
+        gt=0,
+        description="meter = sa: from sa_from up to here (Hz) the sa-path-cal curve is checked against the AD2's "
+        "VOUT, where both meters read it sa_cal_margin_db above their floors",
+    )
+    sa_cal_averages: int = Field(
+        128,
+        ge=1,
+        description="meter = sa: AD2 captures per point from sa_from to sa_cal_to, so its VOUT clears the margin "
+        "for the calibration check (VOUT is only ~50-150 uV there, bench 2026-11-20)",
+    )
+    sa_cal_margin_db: float = Field(
+        20.0,
+        gt=0,
+        description="meter = sa: a calibration check point needs both readings this far above their floors (dB)",
+    )
+    sa_path_tolerance_db: float = Field(
+        1.0,
+        gt=0,
+        description="meter = sa: where both meters read VOUT they must agree within this (dB) with the sa-path-cal "
+        "curve applied, else the curve doesn't describe today's path and the analyzer's points are invalid",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> PsrrConfig:
+        if self.meter == "sa" and self.sa_cal_to <= self.sa_from:
+            raise ValueError("psrr.sa_cal_to must be above sa_from (the path gain needs an overlap band)")
         # The sine must stay positive, inside the wavegen's range, and below the buffer rail minus
         # the BUF634's headroom (else the buffer clips the peaks).
         if self.f_stop <= self.f_start:
@@ -1075,11 +1232,55 @@ class LineTranConfig(TransientCaptureConfig, BufferProofConfig):
     vin_high: float = Field(gt=0, description="W1 high level -> VIN through the BUF634 (V)")
     load_code: int = Field(0, ge=0, description="Load bank code during the steps")
     buffer_headroom: float = Field(2.0, ge=0, description="Required VS_BUFF - Vin margin for the BUF634 (V)")
+    w1_max: float | None = Field(
+        None,
+        gt=0,
+        description=(
+            "Highest W1 setpoint (V) into the buffer during line-tran only; None = dut.vin_max. For a buffer "
+            "whose output sits below W1 under load (U2: ~5 ohm x the LDO's input current). VIN itself is "
+            "still stopped at dut.vin_max less the AD2 margin on every reading. dut.vin_max .. +0.2 V"
+        ),
+    )
+    settle_window: float | None = Field(
+        20e-3,
+        gt=0,
+        description=(
+            "Length (s) of each edge's second, long capture, for how long VOUT takes to flatten at its new "
+            "level (plot_full.png). None = no long capture. Same n_samples, so the sample rate is "
+            "n_samples / settle_window"
+        ),
+    )
+    square_hz: float | None = Field(
+        20.0,
+        gt=0,
+        description=(
+            "W1 runs as a free-running square (Hz) between the two calibrated setpoints, and each capture "
+            "takes its next edge. None = one DC step per capture: the AD2's DC level moves with tau ~2 ms "
+            "(bench, 2026-11-18/19), its square in ~0.2-0.35 ms. Half a period must be longer than the "
+            "capture window (n_samples / sample_rate)"
+        ),
+    )
 
     @model_validator(mode="after")
     def _check(self) -> LineTranConfig:
         if self.vin_high <= self.vin_low:
             raise ValueError("line_tran.vin_high must be above vin_low")
+        window = self.n_samples / self.sample_rate
+        if (
+            self.square_hz is not None
+            and self.settle_window is not None
+            and 1 / (2 * self.square_hz) <= self.settle_window
+        ):
+            raise ValueError(
+                f"line_tran.settle_window ({self.settle_window * 1e3:.1f} ms) must be shorter than half a period "
+                f"of square_hz ({1e3 / (2 * self.square_hz):.1f} ms), or the long capture sees the next edge too"
+            )
+        if self.square_hz is not None and 1 / (2 * self.square_hz) <= window:
+            raise ValueError(
+                f"line_tran.square_hz ({self.square_hz:g} Hz): half a period "
+                f"({1e3 / (2 * self.square_hz):.1f} ms) must be longer than the capture window "
+                f"({window * 1e3:.1f} ms), or a capture sees the next edge too. Lower square_hz or the window"
+            )
         if self.vin_high > AD2_WAVEGEN_MAX_V:
             raise ValueError(f"line_tran.vin_high exceeds the AD2 wavegen limit ({AD2_WAVEGEN_MAX_V} V)")
         if self.psu_voltage < self.vin_high + self.buffer_headroom:
@@ -1187,6 +1388,7 @@ class BenchConfig(_Model):
     ad2: Ad2Config = Ad2Config()
     dmm: DmmConfig | None = None
     xscope: XScopeConfig | None = None
+    sa: SaConfig | None = None
     loadbank: LoadBankConfig
     analysis: AnalysisConfig = AnalysisConfig()
     psu_check: PsuCheckConfig = PsuCheckConfig()
@@ -1198,6 +1400,7 @@ class BenchConfig(_Model):
     line_reg: LineRegConfig | None = None
     vref_line: VrefLineConfig | None = None
     temp: TempConfig | None = None
+    heater: HeaterConfig | None = None
     load_tran: LoadTranConfig | None = None
     line_tran: LineTranConfig | None = None
     enable: EnableConfig = EnableConfig()
@@ -1241,8 +1444,8 @@ class BenchConfig(_Model):
         """The heaviest load (A) each configured test puts on psu.channel, with that test's section.
 
         Estimated from the load bank's resistors (at vout_nominal, or at loadbank_check.voltage for the
-        bank straight on the supply); the LDO's own few hundred uA aren't included. line-tran, psrr and
-        buffer-check aren't here: they power the buffer rail with buffer.rail_current_limit.
+        bank straight on the supply); the LDO's own few hundred uA aren't included. line-tran and psrr
+        aren't here: they power the buffer rail with buffer.rail_current_limit.
         """
         out: dict[str, tuple[object, float]] = {}
         lc = self.loadbank_check
@@ -1304,6 +1507,8 @@ class BenchConfig(_Model):
           to put the supply into current limit. psu_hold / psu_sweep: current_limit at most
           psu.current_limit, and their voltages within the ceiling for where the supply goes (`to`).
         - en_sine / en_current: the wave into EN_AIN within dut.vin_max (EN_AIN runs from VIN).
+        - temp VS_BUFF: temp.vs_buff_v within psu.v_max, on the PSU's other output (not psu.channel).
+        - heater: on the PSU's other output, heater.v_max within psu.v_max, t_cutoff within temp.temp_max.
         - enable-pin clashes: tests that drive the enable line (en_sine, startup, iq 'disabled')
           would fight the load bank if an enable DIO pin were also a load bank pin.
         """
@@ -1350,6 +1555,21 @@ class BenchConfig(_Model):
         if self.temp:
             vin_ok("temp.vin", self.temp.vin)
             code_ok("temp.load_code", self.temp.load_code)
+            if self.temp.vs_buff_v > self.psu.v_max:
+                raise ValueError(
+                    f"temp.vs_buff_v = {self.temp.vs_buff_v} V exceeds psu.v_max ({self.psu.v_max} V)"
+                )
+            if self.temp.vs_buff_channel == self.psu.channel:
+                raise ValueError("temp.vs_buff_channel must be the PSU's other output, not psu.channel (VIN)")
+        if self.heater:
+            if self.heater.channel == self.psu.channel:
+                raise ValueError("heater.channel must be the PSU's other output, not psu.channel (VIN)")
+            if self.heater.v_max > self.psu.v_max:
+                raise ValueError(f"heater.v_max exceeds psu.v_max ({self.psu.v_max} V)")
+            if self.temp and self.heater.t_cutoff > self.temp.temp_max:
+                raise ValueError("heater.t_cutoff must be at most temp.temp_max")
+            if self.temp and self.heater.rate >= self.temp.max_rate:
+                raise ValueError("heater.rate must be below temp.max_rate, or the curve leaves the ramp out")
         if self.vref_line:
             vl = self.vref_line
             vin_ok("vref_line.vin_high", vl.vin_high)
@@ -1398,6 +1618,8 @@ class BenchConfig(_Model):
             code_ok("iq.check_code", self.iq.check_code)
         if self.psrr:
             ps = self.psrr
+            if ps.meter == "sa" and (self.sa is None or not self.sa.enabled):
+                raise ValueError("psrr.meter = 'sa' needs an enabled [sa] section (the HP 8591E)")
             # As in line_tran: the PSU feeds the buffer rail; VIN (dc + sine) comes from the wavegen.
             if ps.psu_voltage > self.psu.v_max:
                 raise ValueError(f"psrr.psu_voltage exceeds psu.v_max ({self.psu.v_max} V)")
@@ -1415,6 +1637,15 @@ class BenchConfig(_Model):
             code_ok("psrr.load_code", ps.load_code)
         if self.line_tran:
             lt = self.line_tran
+            if lt.w1_max is not None and not (
+                self.dut.vin_max
+                <= lt.w1_max
+                <= min(self.dut.vin_max + W1_MAX_ABOVE_VIN_MAX, AD2_WAVEGEN_MAX_V)
+            ):
+                raise ValueError(
+                    f"line_tran.w1_max ({lt.w1_max} V) must be between dut.vin_max ({self.dut.vin_max} V) and "
+                    f"dut.vin_max + {W1_MAX_ABOVE_VIN_MAX} V (and within the AD2's {AD2_WAVEGEN_MAX_V} V)"
+                )
             # Here the PSU feeds the buffer rail; VIN comes from the wavegen through the buffer.
             if lt.psu_voltage > self.psu.v_max:
                 raise ValueError(f"line_tran.psu_voltage exceeds psu.v_max ({self.psu.v_max} V)")
@@ -1432,20 +1663,12 @@ class BenchConfig(_Model):
                 raise ValueError(
                     f"buffer.channel ({bu.channel}) is psu.channel: U2's negative rail needs the other output"
                 )
-            if bu.v_plus > self.psu.v_max:
-                raise ValueError(f"buffer.v_plus exceeds psu.v_max ({self.psu.v_max} V)")
             for name, sec in (("line_tran", self.line_tran), ("psrr", self.psrr)):
                 if sec is not None and bu.v_minus < sec.buffer_headroom:
                     raise ValueError(
                         f"buffer.v_minus ({bu.v_minus} V) is less than {name}.buffer_headroom "
                         f"({sec.buffer_headroom} V): U2 couldn't drive VIN down to 0 V"
                     )
-            if max(bu.check_levels) > self.dut.vin_max:
-                raise ValueError(f"buffer.check_levels exceed dut.vin_max ({self.dut.vin_max} V)")
-            if bu.check_sine_dc + bu.check_sine_amplitude > self.dut.vin_max:
-                raise ValueError(
-                    f"buffer.check_sine_dc + check_sine_amplitude exceed dut.vin_max ({self.dut.vin_max} V)"
-                )
         if self.psu.idle_voltage is not None and self.psu.idle_voltage > vin_ceiling:
             raise ValueError(
                 f"psu.idle_voltage ({self.psu.idle_voltage} V) exceeds dut.vin_max / psu.v_max ({vin_ceiling} V): "

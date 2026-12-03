@@ -332,7 +332,7 @@ def _plot_invalid(res: LineRegResult, dut: str):
 
 def plot(res: LineRegResult, dut: str):
     """Top: VOUT over the whole sweep with the dropout point and fit range. Bottom: the fit range
-    zoomed in, as mV from VOUT at the highest VIN, with the fit line. Invalid runs: _plot_invalid.
+    zoomed in (VOUT in V, absolute), with the fit line. Invalid runs: _plot_invalid.
     """
     if res.issues:
         return _plot_invalid(res, dut)
@@ -367,22 +367,21 @@ def plot(res: LineRegResult, dut: str):
         f"slope {r.slope * 1e3:.3f} mV/V ({r.percent_per_v:.4f} %/V)  ·  shaded = fit range",
     )
 
-    # Bottom: zoom on the fit range, in mV.
+    # Bottom: zoom on the fit range, still absolute volts.
     m = x >= r.fit_vin_min - 1e-9
-    ref = r.v_ref
     xs = np.array([r.fit_vin_min, r.fit_vin_max])
     bot.plot(
         xs,
-        (r.slope * xs + r.intercept - ref) * 1e3,
+        r.slope * xs + r.intercept,
         color=plotting.INK_2,
         lw=1.2,
         ls=(0, (4, 3)),
         label="Linear fit",
         zorder=2,
     )
-    bot.plot(x[m], (y[m] - ref) * 1e3, color=plotting.SERIES[0], **marker, label="Measured", zorder=3)
+    bot.plot(x[m], y[m], color=plotting.SERIES[0], **marker, label="Measured", zorder=3)
     bot.set_xlabel(res.vin_label)
-    bot.set_ylabel(f"VOUT minus {ref:.4f} V (mV)")
+    bot.set_ylabel("VOUT (V)")
     bot.set_title("In regulation (fit range)", fontsize=9.5, pad=6)
     bot.legend(loc="best")
     return fig
