@@ -46,7 +46,7 @@ ldo_bench/
 │   ├── analysis.py         pure numpy: fits, settling (WaveForms port), Schmitt thresholds, step metrics, sine fit
 │   ├── results.py          run folders and the latest.png copies
 │   ├── compare.py          `ldo-bench compare`: two saved runs side by side (BGR vs external reference)
-│   ├── plotting.py         shared matplotlib style, SETUP PROBLEM box, SIMULATED banner
+│   ├── plotting.py         shared matplotlib style (voltages in absolute V, no axis offset), SETUP PROBLEM box, SIMULATED banner
 │   ├── instruments/
 │   │   ├── base.py         Protocols every driver implements (PowerSupply, SupplyOutput, Oscilloscope, DigitalOut, Wavegen, Voltmeter)
 │   │   ├── transports.py   VISA, Prologix and RS-232 links behind one write/query interface
@@ -220,12 +220,15 @@ results/
 ## Tests and tooling
 
 ```
-uv run poe verify         # the gate: format check, lint, both configs validated, the tests (~12 s, no hardware)
+uv run poe verify         # the gate: format check, lint, both configs validated, the tests, the report tests (~15 s, no hardware)
 uv run poe test           # just the tests (extra arguments go to pytest: a file, -k ...)
 uv run poe sim-all        # every command end to end on the simulator, both boards
 uv run poe test-last      # rerun the last failures, stop at the first
 uv run poe format         # format the code
+uv run poe report-figures # ../report/make_figures.py: the report's sim-vs-measured figures
 ```
+
+`report/` (at the repo root) isn't part of the package: it is a standalone script that reads saved runs and Cadence CSVs and draws the report figures (see [its README](../../report/README.md)). It uses this environment (matplotlib, numpy, pydantic; no extra dependency), imports nothing from `ldo_bench`, and its lint, format and tests run in the tasks above.
 
 The tasks are defined in `[tool.poe.tasks]` in `pyproject.toml` (poethepoet, a dev dependency, so nothing is installed on the host and it works the same on Windows).
 

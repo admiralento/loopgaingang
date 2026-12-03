@@ -628,13 +628,13 @@ uv run ldo-bench compare results/load-reg/<bgr run> results/load-reg/<extref run
 
   | Test | Plotted |
   |---|---|
-  | load-reg | ΔVOUT from no load |
-  | line-reg | ΔVOUT from the top VIN |
-  | load-tran, line-tran | each edge minus its pre-step level |
+  | load-reg | VOUT (V) vs load current |
+  | line-reg | VOUT (V) vs VIN |
+  | load-tran, line-tran | each edge's smoothed VOUT (V) vs time |
   | psrr | dB vs frequency |
   | iq | current vs VIN |
 
-  The reference's DC offset (about 34 mV) is in the legend and the table, not the curves.
+  VOUT is absolute, so the two references' DC difference (about 34 mV) shows as the gap between the curves; B − A is in the table.
 - **Refused (exit 2):** runs of different tests or different boards.
 - **Invalid (`_INVALID`, exit 3):**
   - either run was invalid

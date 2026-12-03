@@ -1,0 +1,2 @@
+# Same lint and format rules as ldo_bench (run through its poe tasks).
+extend = "../ldo_bench/pyproject.toml"

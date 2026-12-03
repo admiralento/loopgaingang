@@ -27,6 +27,7 @@ Bench automation for characterizing our LDO (the JAFWAK board) and the TPS7A7001
 - [docs/instruments.md](docs/instruments.md): setting up the supply, DMM, AD2 and 54621A, and the GPIB / RS-232 connections.
 - [docs/architecture.md](docs/architecture.md): how the code is organised, the safety layer, the simulator, adding a test or an instrument.
 - [docs/bench-log.md](docs/bench-log.md): what we built and measured on 2026-11-06, and the problems we hit.
+- [../report/README.md](../report/README.md): the report figures (Cadence simulation against the measured runs). Not part of the bench, but it runs in this environment: `uv run poe report-figures`.
 
 ## Hardware
 
@@ -196,6 +197,7 @@ uv run poe sim-all                       # every command on the simulator, both 
 uv run poe test tests/test_vref.py -k jp2   # one file or test (extra arguments go to pytest)
 uv run poe test-last                     # rerun only what failed last time
 uv run poe format                        # format the code
+uv run poe report-figures                # redraw ../report/figures/ (sim vs measured, no hardware)
 uv run poe                               # list all tasks
 ```
 

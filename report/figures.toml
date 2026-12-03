@@ -1,0 +1,107 @@
+# Report figures: one [[figure]] per simulation / measurement pair.
+# Paths are relative to this file. Draw them with `uv run poe report-figures` (from ldo_bench/).
+#
+#   name            output file name: figures/<name>.pdf and .png
+#   kind            "load-reg", "line-reg", "temp-curve", "load-tran", "line-tran" or "enable-startup" (the
+#                   ldo-bench test the measured run is)
+#   title           heading on the figure ("" for none); the test condition is added from the run
+#   sim             Cadence CSV export: an X and a Y column per signal ("<signal> (...) X", "... Y"),
+#                   by hand from the results browser or with cadence/export_sims.ocn
+#   sim_signal      which signal in it is VOUT (default "/vout")
+#   measured        a valid ldo-bench run folder (not _SIM, not _INVALID)
+#   sim_label       legend entry for the simulation (default "Simulation")
+#   measured_label  legend entry for the measurement (default "Measured")
+#   zoom_x          line-reg, temp-curve: [low, high] (V or °C), a second panel over that x range
+#   vout_range      DC only: [low, high] V for the main panel's VOUT axis (same on related
+#                   figures); refused if it would cut off any data
+#   sim_edges       transients: [rising, falling], the sim time (s) of each edge (load-tran: load
+#                   step up, step down; line-tran: VIN up, down; enable-startup: enable on, off).
+#                   Each is t = 0 for its edge, as the bench's trigger is for the measurement.
+#                   Each panel uses the finest measured capture covering its span (line-tran
+#                   saves a fast one and a long one)
+#   window_us       transients: [before, after] µs around each edge (negative, positive), or
+#                   { rising = [...], falling = [...] } for one per edge
+#   zoom_us         transients: a second column, the same way
+#   sim_axis        "shared" (default), "own" or "both". "own": the sim on a right-hand axis at the
+#                   same V/div, offset so the curves line up (transients: the pre-edge levels; DC:
+#                   the mean difference over the panel's measured points), printed on each panel;
+#                   both axes absolute. "both": the shared figure and a <name>_own_axis copy
+#
+# same_models (top of the file): true refuses to draw unless every sim's header records the same
+# model library. Every run prints which library each sim used either way.
+
+# Every sim is from the one maestro setup (Interactive.256): refuse anything else.
+same_models = true
+
+[[figure]]
+name = "load_reg"
+kind = "load-reg"
+title = "Load regulation"
+sim = "../sim_results/load_reg.csv"
+measured = "../char_results/20261117-171305_JAFWAK_load-reg"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+sim_axis = "both"
+
+[[figure]]
+name = "line_reg_1mA"
+kind = "line-reg"
+title = "Line regulation"
+sim = "../sim_results/line_reg_iload_0.001.csv"   # iload = 1 mA, from export_sims.ocn
+measured = "../char_results/20261117-181032_JAFWAK_line-reg"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+zoom_x = [1.7, 1.9]
+sim_axis = "both"
+
+[[figure]]
+name = "load_tran"
+kind = "load-tran"
+title = "Load transient"
+sim = "../sim_results/load_tran.csv"   # 0.202 s / 0.207 s load steps; the enable after 0.30 s isn't used
+measured = "../char_results/20261117-174422_JAFWAK_load-tran"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, 64 averages)"
+sim_edges = [0.202, 0.207]
+window_us = [-10, 100]
+zoom_us = [-1, 6]
+sim_axis = "both"
+
+[[figure]]
+name = "enable"
+kind = "enable-startup"
+title = "Enable"
+sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5); EN on at 0.5000025 s, off at 0.30005 s
+measured = "../char_results/20261114-124405_JAFWAK_enable-startup"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, 8 averages)"
+sim_edges = [0.5000025, 0.30005]   # EN crossing 0.9 V, as the bench triggers on EN_AIN
+window_us = [-450, 4450]                                    # within the measured capture (-499.6 to 4497 µs)
+zoom_us = { rising = [-100, 1000], falling = [-2, 10] }     # start of the ramp; the measured fall
+sim_axis = "both"
+
+[[figure]]
+name = "line_tran"
+kind = "line-tran"
+title = "Line transient"
+sim = "../sim_results/line_tran.csv"   # VIN square, 6.5 µs edges, 15 ms period; the enable after 0.30 s isn't used
+measured = "../char_results/20261119-183852_JAFWAK_line-tran"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, 16 averages)"
+sim_edges = [0.202, 0.2070065]   # each edge's start: the fall begins after the 6.5 µs rise and the 5 ms width
+window_us = [-1000, 5000]        # to the sim's next edge, 5 ms later (the measured long capture)
+zoom_us = [-20, 100]             # the kick (the measured fast capture)
+sim_axis = "both"
+
+[[figure]]
+name = "temp"
+kind = "temp-curve"
+title = "VREF against temperature"
+sim = "../sim_results/temp.csv"
+sim_signal = "/vref"
+measured_signal = "vref"           # the DMM at TP3 (10 GΩ); the run's VOUT is the AD2's
+measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and hot runs joined
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, DMM at TP3; TMP235 temperature)"
+zoom_x = [10, 65]              # the measured range, 13 to 60 °C
+sim_axis = "both"

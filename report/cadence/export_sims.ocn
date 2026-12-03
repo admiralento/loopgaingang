@@ -1,0 +1,202 @@
+;; export_sims.ocn: write Spectre results as CSVs for report/make_figures.py.
+;;
+;; Runs inside Cadence on the server (not through uv; nothing here runs on the laptop):
+;;   In the Virtuoso CIW:   load("/path/to/export_sims.ocn")
+;;
+;; 1. Set exportJobs below: one entry per CSV, each pointing at one run's psf folder.
+;;    To find them on the server (ADE Assembler / maestro keeps one per history and point):
+;;      find <your simulation dir> -type d -name psf -path '*maestro*'
+;; 2. First run with exportListOnly = t: it only prints, for each job, the analyses in that
+;;    folder and the signals saved for the chosen one. Use those names in `signals`.
+;; 3. Set exportListOnly = nil and load it again: it writes <exportOutDir>/<name>.csv.
+;; 4. Copy the CSVs into the repo's sim_results/ (e.g. scp from the laptop) and commit them.
+;;
+;; The CSV layout is Cadence's own "Export CSV" one: an X and a Y column per signal, e.g.
+;;   "/vout (modelFiles=cr018gpii_v1d0.scs:tt,...) X","/vout (modelFiles=...) Y", ...
+;; modelFiles lists the model libraries the run's netlist included (file:section), read from
+;; <psfDir>/../netlist/input.scs. report/make_figures.py uses it to check that every sim used the
+;; same library. If the netlist isn't there, the header has no modelFiles and a warning is printed.
+;; Values are written as Spectre saved them (every time point, full precision). Nothing is
+;; resampled or interpolated: a smoother curve needs a finer maxstep / strobeperiod in the sim.
+;; Every signal of one job must come from one analysis, so they share the same time points.
+;;
+;; Swept parameters: when maestro sweeps a parameter (e.g. iload, or the corner's model file), each
+;; signal is a family, one waveform per value, and sweeps can nest. The script writes one CSV per
+;; combination, with every swept parameter in the header ("/vout (iload=0.001,modelFiles=...) X").
+;; The file is <name>.csv, plus _<parameter>_<value> for each parameter with more than one value
+;; (e.g. line_reg_iload_0.001.csv). A swept modelFiles is written as swept, instead of the netlist's.
+
+;; --- Edit these ---------------------------------------------------------------------------
+exportOutDir = "~/sim_results"  ; folder for the CSVs (created if missing; ~ is your home)
+exportListOnly = nil              ; t: list analyses and signals only; nil: write the CSVs
+
+;; list(name psfDir analysis signals)
+;;   name      CSV file name without .csv: what report/figures.toml's `sim` points at
+;;   psfDir    the run's psf folder
+;;   analysis  'tran or 'dc
+;;   signals   net names, e.g. "/vout", or a terminal current as "I:/V0/PLUS"
+exportJobs = list(
+  list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.263/psf/Line_tran/psf"  'tran  list("/vout" "/vcc"))
+  ;; list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_tran/psf"  'tran  list("/vout" "/vcc" "I:/I72/PLUS"))
+  ;; list("en_tran"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/En_tran/psf"   'tran    list("/vout" "/en_analog"))
+  ;; list("line_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Line_reg/psf"   'dc    list("/vout"))
+  ;; list("load_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_reg/psf"   'dc    list("/vout"))
+  ;; list("temp"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Temp_stab/psf"   'dc    list("/vref" "/vout"))
+) 
+;; --- No edits needed below ------------------------------------------------------------------
+
+procedure(exportWave(signal)
+  ;; "I:/V0/PLUS" is a terminal current; anything else a node voltage. nil if it isn't saved.
+  if(rexMatchp("^I:" signal)
+    then i(substring(signal 3))
+    else v(signal))
+)
+
+procedure(exportModels(psfDir)
+  ;; "file.scs:section" for every `include "..." section=...` line of the run's netlist, in order;
+  ;; nil if the netlist isn't next to the psf folder. Includes without a section (stimulus files)
+  ;; aren't model libraries and are left out.
+  let((netlist port line path out)
+    netlist = strcat(psfDir "/../netlist/input.scs")
+    when(isFile(netlist)
+      port = infile(netlist)
+      when(port
+        while(gets(line port)
+          ;; the section match is the last regex matched, so rexSubstitute("\\1") is its name
+          when(rexMatchp("^include[ \t]+\"" line) && rexMatchp("section[ \t]*=[ \t]*\\([A-Za-z0-9_]+\\)" line)
+            path = nth(1 parseString(line "\""))
+            out = cons(strcat(car(last(parseString(path "/"))) ":" rexSubstitute("\\1")) out)))
+        close(port)))
+    reverse(out))
+)
+
+procedure(exportRow(xvecs yvecs k)
+  ;; One CSV line: x,y for every signal at point k. Anything that isn't a number is an error.
+  buildString(
+    mapcar(lambda((xv yv)
+        let((x y)
+          x = drGetElem(xv k)
+          y = drGetElem(yv k)
+          unless(numberp(x) && numberp(y)
+            error("point %d isn't a number (%L, %L): a sweep the script doesn't handle?\n" k x y))
+          sprintf(nil "%.15g,%.15g" x y)))
+      xvecs yvecs)
+    ",")
+)
+
+procedure(exportIsFamily(w)
+  ;; t when w is a family: its Y values are themselves waveforms (one per swept value).
+  let((yv)
+    yv = drGetWaveformYVec(w)
+    drVectorLength(yv) > 0 && drIsWaveform(drGetElem(yv 0)))
+)
+
+procedure(exportSweepName(w)
+  ;; The family's swept parameter, or "sweep" if OCEAN can't say.
+  let((names)
+    names = car(errset(sweepNames(w)))
+    if(stringp(car(names)) car(names) "sweep"))
+)
+
+procedure(exportFormat(value)
+  ;; A swept value as header text: numbers as %g, strings (a model file "tsmc180.scs:TT") as is.
+  cond(
+    (numberp(value) sprintf(nil "%g" value))
+    (stringp(value) value)
+    (t sprintf(nil "%L" value)))
+)
+
+procedure(exportFileTag(text)
+  ;; text made safe for a file name: anything but letters, digits, '.', '+', '-' becomes '_'.
+  rexCompile("[^A-Za-z0-9.+-]")
+  rexReplace(text "_" 0)
+)
+
+procedure(exportFlatten(name waves params tags)
+  ;; Plain waveforms from (possibly nested) families: a list of list(members params tags), one per
+  ;; combination of swept values. params: "parameter=value" strings for the header; tags:
+  ;; "parameter_value" strings for the file name, only for parameters with more than one value.
+  let((sweep values count out value text members)
+    if(!exportIsFamily(car(waves))
+      then list(list(waves params tags))
+      else
+        sweep = exportSweepName(car(waves))
+        values = drGetWaveformXVec(car(waves))
+        count = drVectorLength(values)
+        foreach(w waves
+          unless(exportIsFamily(w) && drVectorLength(drGetWaveformXVec(w)) == count
+            error("%s: the signals aren't all swept over the same %s values\n" name sweep)))
+        for(k 0 (count - 1)
+          value = drGetElem(values k)
+          text = exportFormat(value)
+          members = mapcar(lambda((w) drGetElem(drGetWaveformYVec(w) k)) waves)
+          out = append(out
+            exportFlatten(name members
+              append1(params sprintf(nil "%s=%s" sweep text))
+              if(count > 1 append1(tags sprintf(nil "%s_%s" sweep exportFileTag(text))) tags))))
+        out))
+)
+
+procedure(exportWrite(name path waves signals params)
+  ;; One CSV: plain waveforms (one per signal, sharing their x values), header params given.
+  let((xvecs yvecs n port)
+    xvecs = mapcar('drGetWaveformXVec waves)
+    yvecs = mapcar('drGetWaveformYVec waves)
+    n = drVectorLength(car(xvecs))
+    foreach(xv xvecs
+      unless(drVectorLength(xv) == n
+        error("%s: the signals have different time points; export them from one analysis\n" name)))
+    port = outfile(path "w")
+    unless(port error("%s: can't write %s\n" name path))
+    fprintf(port "%s\n"
+      buildString(mapcar(lambda((s) sprintf(nil "\"%s%s X\",\"%s%s Y\"" s params s params)) signals) ","))
+    for(k 0 (n - 1)
+      fprintf(port "%s\n" exportRow(xvecs yvecs k)))
+    close(port)
+    printf("wrote %s: %d points, %d signals\n" path n length(signals)))
+)
+
+procedure(exportJob(job)
+  let((name dir analysis signals waves models outDir modelsParam)
+    name = nth(0 job)
+    dir = nth(1 job)
+    analysis = nth(2 job)
+    signals = nth(3 job)
+    unless(isDir(dir) error("%s: no folder %s\n" name dir))
+    unless(openResults(dir) error("%s: can't open results in %s\n" name dir))
+    unless(selectResult(analysis)
+      error("%s: no %L analysis in %s (it has %L)\n" name analysis dir results()))
+    models = exportModels(dir)
+    if(exportListOnly
+      then
+        printf("%s: %s\n  analyses: %L\n  models: %L\n  signals in %L: %L\n"
+          name dir results() models analysis outputs())
+      else
+        waves = mapcar(lambda((s)
+            let((w)
+              w = exportWave(s)
+              unless(w error("%s: no signal %s in %s (see exportListOnly)\n" name s dir))
+              w))
+          signals)
+        outDir = simplifyFilename(exportOutDir)  ; expands ~, which not every file function does
+        unless(isDir(outDir) createDir(outDir))
+        unless(models
+          printf("%s: WARNING no model includes found in %s/../netlist/input.scs; the CSV won't record them\n"
+            name dir))
+        modelsParam = if(models strcat("modelFiles=" buildString(models ",")) nil)
+        foreach(entry exportFlatten(name waves nil nil)
+          let((members params tags path)
+            members = nth(0 entry)
+            params = nth(1 entry)
+            tags = nth(2 entry)
+            ;; the netlist's model includes, unless modelFiles itself was swept (then it says which)
+            unless(exists(p params rexMatchp("^modelFiles=" p))
+              params = remove(nil append1(params modelsParam)))
+            path = sprintf(nil "%s/%s.csv" outDir buildString(cons(name tags) "_"))
+            exportWrite(name path members signals
+              if(params sprintf(nil " (%s)" buildString(params ",")) ""))))
+    )
+  )
+)
+
+foreach(job exportJobs exportJob(job))
