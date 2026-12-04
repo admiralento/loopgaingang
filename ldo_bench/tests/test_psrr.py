@@ -101,6 +101,36 @@ def test_psrr_stops_if_vin_peaks_above_vin_max(jafwak):
     assert not holder["b"].sim_model.awg_wave
 
 
+def test_psrr_runs_when_calibration_leaves_w1_at_its_ceiling(jafwak):
+    """Bench, 2026-12-03: the calibration couldn't reach 1.8 V and left W1 at 1.9 V (its ceiling), so
+    there was no room for the sine and the run died on a 1.900..1.900 V refusal. W1's DC now comes down
+    so the sine's peak sits at the ceiling, the run goes on (INVALID, at the VIN it really had), and the
+    issue says why."""
+    amps = []
+
+    def weak(b):
+        dc = b.vin_from_wavegen
+
+        def sagging(volts):  # past the interlock (W1 near 1.8 V) U2 falls 150 mV short: 1.8 V is out of reach
+            b.sim_model.buffer_offset = -0.15 if volts > 1.0 else 0.0
+            dc(volts)
+
+        b.vin_from_wavegen = sagging
+        orig = b.vin_sine_from_wavegen
+        b.vin_sine_from_wavegen = lambda **k: (amps.append(k), orig(**k))
+
+    res, b = run_psrr(jafwak, setup=weak, f_stop=1e3)
+    ceiling = jafwak.dut.vin_max
+    assert res.points and all(k["dc"] + k["amplitude"] <= ceiling + 1e-9 for k in amps)
+    # the full sine, its peak at the ceiling
+    assert amps[0]["amplitude"] == pytest.approx(jafwak.psrr.amplitude)
+    assert res.w1_dc == pytest.approx(ceiling - jafwak.psrr.amplitude)
+    assert res.vin_dc == pytest.approx(res.w1_dc - 0.15, abs=0.005)  # the VIN it really ran at, measured
+    room = [i for i in res.issues if "no room for the sine" in i]
+    assert room and "lowered" in room[0] and "1.900" in room[0], res.issues
+    assert not b.sim_model.awg_wave and not b.sim_model.psu_on
+
+
 def test_psrr_no_injection_is_flagged(jafwak):
     res, _ = run_psrr(jafwak, meter=FakeMeter(1e-3), f_stop=1e3)
     assert any("only carries" in i for i in res.issues)

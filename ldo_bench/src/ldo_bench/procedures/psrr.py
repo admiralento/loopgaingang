@@ -18,6 +18,9 @@ PSRR (dB) = 20 log10(|VIN| / |VOUT|), positive = rejection.
 run() steps:
 1. Confirm the wiring, set the load code, interlock (line_tran.interlock), buffer rail to
    psu_voltage, calibrate W1's DC level so VIN = psrr.vin at the board (line_tran.calibrate).
+   If the calibration left W1 too near its ceiling for the sine (U2 can't reach psrr.vin), W1's DC
+   comes down so the sine's peak sits at the ceiling and the run goes on, INVALID, at the VIN
+   measured there (_room_for_sine). The amplitude is clamped to VIN's headroom under vin_max.
 2. VOUT DC check (setup issue if not near nominal).
 3. For each frequency: W1 plays dc +/- amplitude, wait settle_cycles periods (at least 50 ms),
    measure. If VIN's amplitude is off by more than level_tolerance (buffer / board roll-off at
@@ -473,6 +476,44 @@ def _check_peak(bench: Bench, tone: Tone, f: float) -> None:
         )
 
 
+def _room_for_sine(bench: Bench, ps: PsrrConfig, w_dc: float, v_dc: float) -> tuple[float, float, str | None]:
+    """Make room above the calibrated DC level for the sine: (W1 DC, measured VIN DC, issue or None).
+
+    w_dc, v_dc: W1's setpoint and the VIN it gave (V), from calibrate(). When the calibration couldn't
+    reach psrr.vin and left W1 too near its ceiling (min(dut.vin_max, the wavegen's limit)) for the
+    ps.amplitude sine, W1's DC comes down until the sine's peak sits at the ceiling, VIN is measured
+    there, and the issue says so (the run goes on, INVALID, at the VIN it really had). VIN's own
+    headroom (dut.vin_max less the AD2's margin) isn't this function's: run() clamps the amplitude to it.
+    Raises InstrumentError when the ceiling is under 2 x the amplitude (no DC level fits the sine).
+    """
+    w_cap = min(bench.cfg.dut.vin_max, AD2_WAVEGEN_MAX_V)  # V, W1's ceiling
+    room = w_cap - w_dc  # V peak W1 may add at this DC level (VIN's own headroom: run() clamps to it)
+    if room >= ps.amplitude:
+        return w_dc, v_dc, None
+    new = w_cap - ps.amplitude  # W1's DC with the sine's peak at the ceiling (below w_dc)
+    why = (
+        f"the DC calibration left W1 at {w_dc:.3f} V (its ceiling is {w_cap:g} V) with VIN at {v_dc:.3f} V, not "
+        f"{ps.vin:.3f} V: no room for the sine (only {max(room, 0.0) * 1e3:.0f} mV of the {ps.amplitude * 1e3:.0f} "
+        "mV peak). U2 isn't reaching the target: check VS_BUFF / -5 V for CC on the supply, JP4, the load"
+    )
+    if new - ps.amplitude < 0:
+        input_idle(bench)
+        raise InstrumentError(f"{why}. Stopped: lowering W1's DC can't make room either")
+    bench.vin_from_wavegen(new)
+    bench.sleep(0.02)  # let VIN settle at the new setpoint before measuring
+    v = bench.measure_vin_fine()
+    if v > vin_limit(bench):
+        input_idle(bench)
+        raise InstrumentError(
+            f"VIN reads {v:.3f} V with W1 lowered to {new:.3f} V, above dut.vin_max less the AD2's margin"
+        )
+    issue = (
+        f"{why}. W1's DC lowered {(w_dc - new) * 1e3:.0f} mV to {new:.3f} V so the sine's peak sits at the "
+        f"ceiling: this PSRR is at VIN {v:.3f} V DC"
+    )
+    return new, v, issue
+
+
 def run(
     bench: Bench, ps: PsrrConfig, meter: PsrrMeter | None = None, sa_cal: PathGainCurve | None = None
 ) -> PsrrResult:
@@ -495,6 +536,9 @@ def run(
     interlock(bench, ps.psu_voltage, ps.proof_levels)
     buffer_up(bench, ps.psu_voltage)
     w_dc, v_dc, cal = calibrate(bench, ps.vin)
+    w_dc, v_dc, room = _room_for_sine(bench, ps, w_dc, v_dc)
+    if room:  # says everything the calibration's own issue would, and what was done about it
+        cal = room
     if bench.vref_external:  # after the interlock and calibration, with VIN at its DC level
         bench.vin_from_wavegen(w_dc)
         bench.reference_on()
@@ -510,8 +554,14 @@ def run(
     # (the measured DC level + amplitude, the buffer being unity gain) within vin_max less the AD2's
     # error margin. The second matters when the buffer's offset puts VIN above W1.
     w_limit = min(min(cfg.dut.vin_max, AD2_WAVEGEN_MAX_V) - w_dc, vin_limit(bench) - v_dc)
+    if w_limit < 1e-3:  # under 1 mV peak: nothing a meter could measure PSRR from
+        raise InstrumentError(
+            f"no room for the sine: W1 at {w_dc:.3f} V, VIN at {v_dc:.3f} V, the VIN peak limit at "
+            f"{vin_limit(bench):.3f} V (dut.vin_max less the AD2's margin). Stopped"
+        )
 
-    amp = min(ps.amplitude, w_limit)  # the first tone as if the buffer passed it at full size
+    # the first tone as if the buffer passed it at full size, clamped at the most the limits allow
+    amp = min(ps.amplitude, w_limit)
     w1_cap = min(cfg.dut.vin_max, AD2_WAVEGEN_MAX_V) - w_dc  # W1's own peak within its limit
     sa_from = ps.sa_from if isinstance(meter, SaPsrrMeter) else math.inf
     gain = 1.0  # VIN amplitude / W1 amplitude at the last point (the buffer and board roll off)
