@@ -37,7 +37,8 @@
 # [summary] (optional, at most one): a table of numbers worked out the same way on both sides,
 # written as figures/<name>.csv, .pdf and .png. Each key names a figure above:
 #   enable          an enable-startup figure: start-up / shutdown time, VOUT enabled
-#   line_reg        a line-reg figure: dropout (VIN - VOUT where VOUT is 1 % below its 1.8 V value)
+#   line_reg        a line-reg figure, or a list (one row each): dropout (VIN - VOUT where VOUT is 1 %
+#                   below its 1.8 V value). Line-reg figures mark the same point on each curve
 #   psrr            a psrr figure: PSRR at each of psrr_freqs_hz (default 100 Hz ... 1 MHz)
 #   name, title, sim_label, measured_label   as for a figure
 # `--only <summary name>` draws the table and the figures it reads.
@@ -70,6 +71,17 @@ zoom_x = [1.7, 1.9]
 sim_axis = "both"
 
 [[figure]]
+name = "line_reg_20mA"
+kind = "line-reg"
+title = "Line regulation"
+sim = "../sim_results/line_reg_iload_0.02.csv"   # iload = 20 mA, from export_sims.ocn
+measured = "../char_results/20261117-175623_JAFWAK_line-reg"   # load code 22, 20.04 mA
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+zoom_x = [1.7, 1.9]
+sim_axis = "both"
+
+[[figure]]
 name = "load_tran"
 kind = "load-tran"
 title = "Load transient"
@@ -86,27 +98,14 @@ sim_axis = "both"
 name = "enable"
 kind = "enable-startup"
 title = "Enable"
-sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5); EN on at 0.5000025 s, off at 0.30005 s
-measured = "../char_results/20261114-124405_JAFWAK_enable-startup"
-sim_label = "Simulation (tt)"
-measured_label = "Measured (JAFWAK, 8 averages)"
-sim_edges = [0.5000025, 0.30005]   # EN crossing 0.9 V, as the bench triggers on EN_AIN
-window_us = [-450, 4450]                                    # within the measured capture (-499.6 to 4497 µs)
-zoom_us = { rising = [-100, 1000], falling = [-2, 10] }     # start of the ramp; the measured fall
-sim_axis = "both"
-
-[[figure]]
-name = "enable_20261202"
-kind = "enable-startup"
-title = "Enable (2026-12-02 run)"
 sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5, as this run); EN on at 0.5000025 s, off at 0.30005 s
-measured = "../char_results/20261202-193440_JAFWAK_enable-startup"   # Joseph's run, from origin/joseph (033e26c)
-# C_OUT = 10 µF on this run (per Alek, 2026-12-03); the 11-14 run (figure "enable") had a much smaller cap
+measured = "../char_results/20261204-122746_JAFWAK_enable-startup"   # enable-startup --no-xscope (AD2 only), copied from results/
+# C_OUT = 10 µF, as on 12-02. VOUT leaves 0 V ~0.25 ms after EN (sim PEX: ~2.2 ms; 12-02 run: ~11 ms)
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 8 averages)"
 sim_edges = [0.5000025, 0.30005]
 window_us = [-1500, 17500]                                  # within the measured capture (-1998 to 17988 µs)
-zoom_us = { rising = [-100, 13500], falling = [-100, 10000] }   # sim and measured ramps; the measured ~5 ms fall
+zoom_us = { rising = [-100, 7000], falling = [-100, 10000] }    # both ramps; the measured ~5 ms fall
 sim_axis = "both"
 
 [[figure]]
@@ -140,6 +139,6 @@ name = "summary"
 title = "Simulation vs. measurement"
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
-enable = "enable_20261202"   # 10 µF C_OUT, as the sim
-line_reg = "line_reg_1mA"
+enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
+line_reg = ["line_reg_1mA", "line_reg_20mA"]   # dropout at each load
 # psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md

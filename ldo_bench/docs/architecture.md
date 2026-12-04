@@ -181,7 +181,7 @@ This is the rule the whole package is built around: **nothing saved or plotted i
   - the terminal prints the problems in red
   - the command exits with code 3
 - **Measurement floors are bounds, not numbers.** A reading under a meter's resolution is reported as one: Iq "< 4 µA", PSRR "≥ 72 dB".
-- **The 54621A never invalidates an AD2 result.** Its problems are listed under the cross-check only. The exception is enable-startup: there the 54621A isn't a cross-check but the only input-current measurement (INA − INB across R13; its channels are ground-referenced, hence the difference). Without its data, or with INA / INB clipped, the edge is a setup problem. VOUT and EN_IN from the AD2 are still saved.
+- **The 54621A never invalidates an AD2 result.** Its problems are listed under the cross-check only. The exception is enable-startup: there the 54621A isn't a cross-check but the only input-current measurement (INA − INB across R13; its channels are ground-referenced, hence the difference). Without its data, or with INA / INB clipped, the edge is a setup problem. VOUT and EN_IN from the AD2 are still saved. `enable-startup --no-xscope` (`run(..., measure_iin=False)`) opts out: the 54621A isn't opened, and the missing input current is recorded in `summary.json` (`input_current`), not as an issue.
 - **No scope on VREF.** A scope input loads the BGR and pulls VREF, and VOUT with it, down (2026-11-14). VREF is read only with the DMM at 10 GOhm.
 
 ## The simulator (`instruments/sim.py`)

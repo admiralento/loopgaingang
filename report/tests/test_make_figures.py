@@ -1274,3 +1274,81 @@ def test_export_script_writes_the_signal_forms_the_new_figures_read():
     ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
     assert 'rexMatchp("^PSRR:" signal)' in ocn and "dB20(v(car(parts)) / v(cadr(parts)))" in ocn
     assert 'rexMatchp("^-I:" signal)' in ocn
+
+
+# --- dropout marker on line-reg figures --------------------------------------------------------
+KNEE_VIN = np.round(np.arange(1.20, 1.901, 0.05), 3)
+
+
+def _knee_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    """A line-reg pair with a knee on both sides: sim VOUT = min(1.2, VIN - 0.25), run VIN - 0.3."""
+    sim_rows = "\n".join(f"{v},{min(1.2, v - 0.25)}" for v in KNEE_VIN)
+    sim = sim_csv(tmp_path, "/vout (iload=0.001) X,/vout (iload=0.001) Y\n" + sim_rows + "\n", "knee.csv")
+    run = run_folder(tmp_path, rows=[{"vin_v": v, "vout_v": min(1.2, v - 0.3)} for v in KNEE_VIN[::-1]])
+    return mf.FigureSpec(name="fig", kind="line-reg", title="T", sim=sim, measured=run, **kw)
+
+
+def test_dropout_point_is_where_dropout_measures():
+    vout = np.minimum(1.2, KNEE_VIN - 0.3)
+    vin_d, vout_d = mf.dropout_point(KNEE_VIN, vout)
+    assert vout_d == pytest.approx(0.99 * 1.2)
+    assert (vin_d - vout_d) * 1e3 == pytest.approx(mf.dropout(KNEE_VIN, vout).number)
+    high = KNEE_VIN >= 1.6
+    assert mf.dropout_point(KNEE_VIN[high], vout[high]) is None  # never reached: no point to mark
+
+
+def _dropout_marks(ax) -> dict[str, tuple[float, float]]:
+    return {
+        line.get_label(): (float(line.get_xdata()[0]), float(line.get_ydata()[0]))
+        for line in ax.get_lines()
+        if line.get_label().startswith("_dropout")
+    }
+
+
+def test_line_reg_figure_marks_the_dropout_of_both_curves(tmp_path):
+    s = _knee_spec(tmp_path)
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
+    fig = mf.make_figure(s, sim, run)
+    (ax,) = fig.axes
+    marks = _dropout_marks(ax)
+    assert marks["_dropout sim"] == pytest.approx(mf.dropout_point(sim.x, sim.y))
+    assert marks["_dropout measured"] == pytest.approx(mf.dropout_point(run.x, run.vout))
+    texts = [t.get_text() for t in ax.texts]
+    assert f"dropout {mf.dropout(sim.x, sim.y).number:.0f} mV" in texts
+    assert f"dropout {mf.dropout(run.x, run.vout).number:.0f} mV" in texts
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == ["Simulation", "Measured"]  # the marks stay out of the legend
+
+
+def test_dropout_marker_sits_on_the_sim_line_on_its_own_axis(tmp_path):
+    s = _knee_spec(tmp_path, sim_axis="own")
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
+    fig = mf.make_figure(s, sim, run)
+    ax = fig.axes[0]
+    twin = next(a for a in fig.axes if a is not ax)
+    fig.canvas.draw()
+    vin_d, vout_d = mf.dropout_point(sim.x, sim.y)
+    x, y = _dropout_marks(ax)["_dropout sim"]
+    assert x == pytest.approx(vin_d)
+    # drawn on the left axis, at the height the right axis shows vout_d
+    shown = twin.transData.inverted().transform(ax.transData.transform((x, y)))[1]
+    assert shown == pytest.approx(vout_d, abs=1e-6)
+
+
+def test_zoom_panel_without_the_dropout_point_has_no_mark(tmp_path):
+    s = _knee_spec(tmp_path, zoom_x=[1.7, 1.9])
+    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
+    fig = mf.make_figure(s, sim, run)
+    assert _dropout_marks(fig.axes[0]) and not _dropout_marks(fig.axes[1])
+
+
+def test_summary_takes_one_or_several_line_reg_figures(tmp_path):
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    one = _summary_manifest(tmp_path / "a", '[summary]\nline_reg = "line"\n')
+    assert mf.read_manifest(one).summary.line_regs() == ["line"]
+    two = _summary_manifest(tmp_path / "b", '[summary]\nline_reg = ["line", "line"]\n')
+    assert mf.read_manifest(two).summary.line_regs() == ["line", "line"]
+    assert mf.main(["--manifest", str(two)]) == 0
+    with (tmp_path / "b" / "figures" / "summary.csv").open(encoding="utf-8") as fh:
+        rows = [r for r in csv.reader(fh) if r[0].startswith("Dropout")]
+    assert len(rows) == 2  # one row per line-reg figure, in the order given

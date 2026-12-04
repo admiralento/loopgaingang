@@ -266,16 +266,27 @@ class SummarySpec(BaseModel):
         description="an enable-startup figure (VOUT): start-up time (EN edge to VOUT at 99 %), shutdown "
         "time (EN edge to VOUT at 10 %), and VOUT while enabled",
     )
-    line_reg: str | None = Field(
-        None, description="a line-reg figure: dropout (VIN - VOUT where VOUT is 1 % below its value at 1.8 V)"
+    line_reg: str | list[str] | None = Field(
+        None,
+        description="a line-reg figure, or a list of them (one per load): dropout (VIN - VOUT where VOUT "
+        "is 1 % below its value at 1.8 V)",
     )
     psrr: str | None = Field(None, description="a psrr figure: PSRR at each of psrr_freqs_hz")
     psrr_freqs_hz: list[float] = Field(default_factory=lambda: list(DEFAULT_PSRR_FREQS_HZ), min_length=1)
 
+    def line_regs(self) -> list[str]:
+        """The line-reg figure names, as a list (line_reg may be one name or several)."""
+        if self.line_reg is None:
+            return []
+        return [self.line_reg] if isinstance(self.line_reg, str) else list(self.line_reg)
+
     def sources(self) -> dict[str, str]:
         """{figure name: the kind it must be}, for the figures this table reads."""
-        want = {"enable": "enable-startup", "line_reg": "line-reg", "psrr": "psrr"}
-        return {getattr(self, key): kind for key, kind in want.items() if getattr(self, key) is not None}
+        out = {name: "line-reg" for name in self.line_regs()}
+        for key, kind in (("enable", "enable-startup"), ("psrr", "psrr")):
+            if getattr(self, key) is not None:
+                out[getattr(self, key)] = kind
+        return out
 
     @model_validator(mode="after")
     def _something(self) -> SummarySpec:
@@ -1011,6 +1022,7 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     if xlim is not None:
         ax.set_xlim(*xlim)
+    d = 0.0
     if spec.sim_axis == "own":
         # d: the mean of sim minus measured at the measured points the sim covers (sim interpolated
         # there, as Spectre's own output is), so the two curves sit on each other on average.
@@ -1020,6 +1032,8 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
                 f"{spec.name}: no measured point inside the sim's range: no offset to align"
             )
         d = float(np.mean(np.interp(mx[overlap], sx, sy) - my[overlap]))
+        if spec.kind == "line-reg":
+            _mark_dropout(ax, sim, run, xlim, d)
         if xlim is None:  # both curves, with matplotlib's usual 5 % margins, set before the label goes in
             x0, x1 = min(sx.min(), mx.min()), max(sx.max(), mx.max())
             margin = 0.05 * (x1 - x0)
@@ -1027,9 +1041,56 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
         xspan = ax.get_xlim()
         _own_axis(ax, spec, d, measured=(mx, my), sim_line=(sx, sy), sim_shown=(sx, sy), xspan=xspan)
         return
+    if spec.kind == "line-reg":
+        _mark_dropout(ax, sim, run, xlim, d)
     ax.set_ylabel(f"{QUANTITY_TEX[spec.measured_signal]} (V)")
     if spec.kind != "temp-curve":  # temp-curve: the curves cross the whole panel; legend under it
         ax.legend(loc="best")
+
+
+def _mark_dropout(ax, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float] | None, d: float) -> None:
+    """Mark each curve's dropout point (dropout_point(), the summary's rule) with a dotted line down
+    from it and its value in mV, if the point is inside the panel. d: V the sim is drawn shifted down
+    by on its own axis (0 on a shared one), so its mark sits on its line. Nothing for a sweep that
+    doesn't include 1.8 V or never reaches the point; the summary table reports those as bounds."""
+    # Labels below and right of each point: on a line-reg sweep the curves only rise from the knee
+    # to the right, so that corner is empty; the two are stacked so they don't meet.
+    for tag, x, y, color, dy in (
+        ("sim", sim.x, sim.y, SIM_COLOR, -8),
+        ("measured", run.x, run.vout, MEASURED_COLOR, -20),
+    ):
+        try:
+            point = dropout_point(x, y)
+        except ReportInputError:
+            return
+        if point is None:
+            continue
+        vin_d, vout_d = point
+        if xlim is not None and not xlim[0] <= vin_d <= xlim[1]:
+            continue
+        shown = vout_d - d if tag == "sim" else vout_d
+        ax.axvline(vin_d, color=color, lw=0.8, ls=(0, (1, 2)), zorder=1, label=f"_dropout {tag} line")
+        ax.plot(
+            [vin_d],
+            [shown],
+            "D",
+            ms=4.5,
+            color=color,
+            mec="white",
+            mew=0.6,
+            zorder=4,
+            label=f"_dropout {tag}",
+        )
+        ax.annotate(
+            f"dropout {(vin_d - vout_d) * 1e3:.0f} mV",
+            (vin_d, shown),
+            xytext=(8, dy),
+            textcoords="offset points",
+            ha="left",
+            va="top",
+            fontsize=7.5,
+            color=color,
+        )
 
 
 def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
@@ -1165,19 +1226,34 @@ def enable_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Me
 DROPOUT_VIN_V = 1.8  # VOUT at this VIN is the regulated level the dropout is measured from
 
 
+DROPOUT_FRACTION = 0.99  # VOUT this fraction of its 1.8 V value marks the dropout point
+
+
+def _dropout_search(vin: np.ndarray, vout: np.ndarray) -> tuple[float, float | None, float]:
+    """(target VOUT, the dropout VIN or None if the sweep never gets there, the sweep's lowest VIN)."""
+    if not vin.min() <= DROPOUT_VIN_V <= vin.max():
+        raise ReportInputError(f"dropout: the sweep ({vin.min():g} to {vin.max():g} V) doesn't include 1.8 V")
+    target = DROPOUT_FRACTION * float(np.interp(DROPOUT_VIN_V, vin, vout))
+    below = vin <= DROPOUT_VIN_V
+    x, y = vin[below][::-1], vout[below][::-1]  # from 1.8 V down
+    vd = crossing(-x, y, target, rising=False)  # -x increases as VIN goes down
+    return target, (None if vd is None else -vd), float(x[-1])
+
+
+def dropout_point(vin: np.ndarray, vout: np.ndarray) -> tuple[float, float] | None:
+    """(VIN, VOUT) in V at the dropout point dropout() measures, or None if the sweep never reaches it."""
+    target, vin_d, _ = _dropout_search(vin, vout)
+    return None if vin_d is None else (vin_d, target)
+
+
 def dropout(vin: np.ndarray, vout: np.ndarray) -> Value:
     """Dropout voltage (mV): going down from VIN = 1.8 V, the first VIN where VOUT is 1 % below its
     value at 1.8 V; dropout = that VIN minus VOUT there (interpolated between the two sweep points
     around it). If the sweep never gets there, an upper bound: its lowest VIN minus 99 % VOUT."""
-    if not vin.min() <= DROPOUT_VIN_V <= vin.max():
-        raise ReportInputError(f"dropout: the sweep ({vin.min():g} to {vin.max():g} V) doesn't include 1.8 V")
-    target = 0.99 * float(np.interp(DROPOUT_VIN_V, vin, vout))
-    below = vin <= DROPOUT_VIN_V
-    x, y = vin[below][::-1], vout[below][::-1]  # from 1.8 V down
-    vd = crossing(-x, y, target, rising=False)  # -x increases as VIN goes down
-    if vd is None:
-        return Value((float(x[-1]) - target) * 1e3, "<")
-    return Value((-vd - target) * 1e3)
+    target, vin_d, lowest = _dropout_search(vin, vout)
+    if vin_d is None:
+        return Value((lowest - target) * 1e3, "<")
+    return Value((vin_d - target) * 1e3)
 
 
 def line_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
@@ -1227,8 +1303,8 @@ def summary_metrics(
     rows: list[Metric] = []
     if summary.enable is not None:
         rows += enable_metrics(*loaded[summary.enable])
-    if summary.line_reg is not None:
-        rows += line_reg_metrics(*loaded[summary.line_reg][1:])
+    for name in summary.line_regs():
+        rows += line_reg_metrics(*loaded[name][1:])
     if summary.psrr is not None:
         rows += psrr_metrics(*loaded[summary.psrr][1:], summary.psrr_freqs_hz)
     return rows

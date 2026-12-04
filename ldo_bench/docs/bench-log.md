@@ -21,6 +21,16 @@ New, for Tests 5 onward (not run yet): `enable-sine --output vout` (Test 5), `li
 (Test 7, Method B). The 1 mA the plan got from 1.2 kOhm on J5 is now load code 1, so `--ext-load-ohm`
 isn't needed for Tests 6-8; load-tran steps 1 <-> 20.04 mA (codes 1 <-> 22).
 
+## 2026-12-04: `enable-startup` on JAFWAK, the first runs of `--no-xscope` and the EN-referenced times
+
+VIN 1.80 V, load code 5 (4.6 mA), 8 averages, 20 ms window, C_OUT = 10 µF. Results in `results/enable-startup/`; the valid run is copied unchanged to `char_results/`.
+
+- **`20261204-121845_..._INVALID`** (without `--no-xscope`, 54621A not found) and **`20261204-122620_..._INVALID`** (`--no-xscope`): VOUT reached only **0.94 V** after enabling (0.87 V before disabling), and EN_IN ended at **1.33 V** instead of 1.80 V. **Cause: a bad connection** (Alek); fixed before the next run, a minute later, which was normal.
+- **`20261204-122746_JAFWAK_enable-startup`** (`--no-xscope`, valid): VOUT leaves 0 V (1 %) **0.25 ms** after the edge; 10 % at 0.28 ms, 90 % at 1.20 ms. From EN_IN crossing 0.9 V: **startup 2.24 ms** (to 99 %), **shutdown 5.30 ms** (to 10 %). Figure: `report/figures/enable*` (the report's only enable figure since 2026-12-04; the 11-14 and 12-02 ones were removed from `report/` and are in git history, their runs still in `char_results/`).
+- **Against the simulations** (same definitions): PEX (`sim_results/en_tran.csv`) 6.00 / 4.99 ms; schematic (Joseph's `joseph/sim_vs_meas`) 4.09 / 4.97 ms. The shutdown matches both. The startup is faster than both: the PEX sim waits **~2.2 ms** with VOUT at exactly 0 V before it moves, the schematic sim **0.38 ms**, the board 0.25 ms. So the PEX wait is probably something the extraction adds; only `/vout` and `/en_analog` are exported, so the cause can't be seen yet (needs VREF, EN_OUT / the LDO's enable input, the pass gate and the bias / BGR startup nodes from `En_tran`). In the PEX sim EN stalls at ~0.80 V for a moment at 2.2 µs with a ±120 µV kick on VOUT, which looks like the comparator switching within microseconds (an inference).
+- **The 12-02 run's ~11 ms wait didn't recur.** Not explained.
+- **Scope 2 was on J6, the level-shifted DIO 5 (EN_CTRL_18), not on EN_IN** (Alek, 2026-12-04). With J6 7-8 fitted that is EN_AIN, the enable block's input. So this run's `en_in_v` column and "EN_IN" labels are really EN_AIN, and the EN-referenced times run from EN_AIN crossing 0.9 V: the same node as the sim's `/en_analog`, so the sim comparison above stands, and the times include the enable block's own delay. Where the 12-02 run's scope 2 was is not known.
+
 ## 2026-12-03: `psrr --meter sa` on JAFWAK (three tries, none valid); Joseph's 2026-12-02 `enable-startup` against the sim
 
 **psrr** (`--meter sa`, default JAFWAK settings: VIN 1.80 V ± 50 mV, load code 22 = 20.04 mA, 100 Hz–1 MHz):
@@ -30,7 +40,7 @@ isn't needed for Tests 6-8; load-tran steps 1 <-> 20.04 mA (codes 1 <-> 22).
 - **Why 2026-11-20 worked and today didn't:** those runs were at 1 mA, where U2 drops ~5 mV. **Next:** `--load 1mA`, or a lower `--vin`; letting psrr use `line_tran.w1_max` (1.95 V) would loosen a safety limit and needs approval. Joseph's `3132602` on `origin/joseph` ("psrr: make room for the sine when calibration leaves W1 at its ceiling") addresses this case; not merged.
 - **Also seen:** `meta.json` has `started` = `finished` and leaves the 8591E out of `instruments`, in both runs (and in Joseph's enable run). Looks like a metadata bug; not investigated.
 
-**enable-startup, sim vs measured** (`report/figures/enable_20261202*`, run `char_results/20261202-193440_JAFWAK_enable-startup` by Joseph, taken from `origin/joseph` `033e26c`; load code 5 = 4.6 mA, 54621A, 20 ms window; `meta.json` says the code was dirty, on `ac04e8b`):
+**enable-startup, sim vs measured** (`report/figures/enable_20261202*`, removed from `report/` on 2026-12-04, in git history; run `char_results/20261202-193440_JAFWAK_enable-startup` by Joseph, taken from `origin/joseph` `033e26c`; load code 5 = 4.6 mA, 54621A, 20 ms window; `meta.json` says the code was dirty, on `ac04e8b`):
 - **C_OUT = 10 µF** on this run (Alek, 2026-12-03); the 11-14 run had a much smaller cap.
 - **Shutdown** now follows the sim almost exactly: 90 %→10 % in 5.06 ms, τ ≈ 2.3 ms, about 9 µF at 259 Ω, consistent with 10 µF. The 11-14 run fell in ~2 µs.
 - **Startup:** VOUT stays at 0 V for **10.9 ms** after the enable edge (t10 11.1 ms), against ~2.3 ms in the sim and ~0.2 ms in the 11-14 run. The 10–90 % rise is unchanged (0.90 ms against 0.92 ms on 11-14), so the cap doesn't set the ramp, and it doesn't explain the delay. **Not explained yet:** what else changed between the runs (bias / BGR startup, how EN reached the chip, the trigger, Joseph's uncommitted code).

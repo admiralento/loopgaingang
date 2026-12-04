@@ -14,6 +14,11 @@ What is measured:
   and gain differ by far more than that voltage, so the difference is zeroed at its level while the
   LDO is disabled (before the enable edge, after the disable edge): the shutdown current is far under
   the resolution there. I_in = (INA - INB - zero) / sense_ohm.
+  With measure_iin=False (`--no-xscope`) the 54621A isn't used and I_in is recorded as not measured
+  (a note, not an issue): the run gives VOUT's timing only.
+- EN-referenced times (the definitions in joseph/sim_vs_meas, to compare with the simulation): from
+  EN_IN crossing VIN / 2 (0.9 V at 1.8 V) to VOUT at 99 % of its final level (startup) or at 10 % of
+  its enabled level (shutdown). EN_IN is AD2 scope 2 on board.enable_ldo_in, a pin not yet confirmed.
 No scope goes on VREF: a scope's input loads the BGR and pulls VREF, and VOUT with it, down
 (2026-11-14: both read ~0.98 V instead of 1.2 V).
 
@@ -28,7 +33,8 @@ run() steps:
 4. Validity checks from the data: on the enable edge VOUT must start below 20 % of nominal (else the
    enable path isn't controlling the LDO), settle within the window and end near nominal; on the
    disable edge it must start near nominal and end low. INA or INB at the edge of the 54621A's screen
-   (clipped: VIN out of the zoomed window) is a setup problem, and so is no 54621A data at all.
+   (clipped: VIN out of the zoomed window) is a setup problem, and so is no 54621A data at all
+   (unless measure_iin is False).
 5. Enable low, load bank off.
 """
 
@@ -55,6 +61,68 @@ NAME = "enable-startup"
 XSCOPE_BITS = 8  # the 54621A's ADC
 RESOLVE_COUNTS = 4  # a current step must span at least this many scope counts to be measured
 NO_METRICS = StepMetrics(*(float("nan"),) * 7)  # columns for a signal that wasn't measured
+STARTUP_FRACTION = 0.99  # startup ends when VOUT reaches this fraction of its final level
+SHUTDOWN_FRACTION = 0.10  # shutdown ends when VOUT falls to this fraction of its enabled level
+NO_IIN_NOTE = "not measured (--no-xscope)"
+
+
+@dataclass(frozen=True)
+class EnTiming:
+    """Startup or shutdown time measured from EN_IN's crossing, not from the DIO edge.
+
+    All in s on the AD2's time axis (0 at the DIO edge); NaN when the crossing isn't in the capture.
+    """
+
+    t_en: float  # EN_IN crossing the threshold
+    t_vout: float  # VOUT reaching its target level after that
+    threshold_v: float  # V, EN_IN's threshold
+    target_v: float  # V, VOUT's target level
+
+    @property
+    def time(self) -> float:
+        """s, t_vout - t_en."""
+        return self.t_vout - self.t_en
+
+
+def _crossing(t: np.ndarray, x: np.ndarray, level: float, rising: bool, after: float) -> float:
+    """First time after `after` that x reaches `level` going up (rising) or down, linearly interpolated.
+
+    NaN if it never does, or if `after` is NaN.
+    """
+    if not np.isfinite(after):
+        return float("nan")
+    m = t >= after
+    tt, xx = t[m], x[m]
+    hit = np.nonzero(xx >= level if rising else xx <= level)[0]
+    if not len(hit):
+        return float("nan")
+    k = int(hit[0])
+    if k == 0:
+        return float(tt[0])
+    x0, x1 = xx[k - 1], xx[k]
+    return float(tt[k - 1] + (level - x0) * (tt[k] - tt[k - 1]) / (x1 - x0))
+
+
+def en_timing(
+    t: np.ndarray,
+    en_in: np.ndarray,
+    vout: np.ndarray,
+    edge: str,
+    threshold: float,
+    before: float,
+    after: float,
+) -> EnTiming:
+    """EN-referenced startup (edge "rising") or shutdown ("falling") time.
+
+    t: s; en_in, vout: V. threshold: V on EN_IN. before / after: VOUT's levels before and after the edge
+    (V). Startup: EN_IN up through threshold, then VOUT up to STARTUP_FRACTION x after. Shutdown: EN_IN
+    down through threshold, then VOUT down to SHUTDOWN_FRACTION x before.
+    """
+    t, en_in, vout = (np.asarray(a, float) for a in (t, en_in, vout))
+    rising = edge == "rising"
+    target = STARTUP_FRACTION * after if rising else SHUTDOWN_FRACTION * before
+    t_en = _crossing(t, en_in, threshold, rising, float(t[0]))
+    return EnTiming(t_en, _crossing(t, vout, target, rising, t_en), threshold, target)
 
 
 @dataclass
@@ -81,6 +149,7 @@ class EdgeStartup:
     en_in: np.ndarray  # V
     vout_m: StepMetrics
     iin: ShuntCurrent | None  # None when the 54621A gave no data
+    en_timing: EnTiming  # startup / shutdown time from EN_IN's crossing
     issues: list[str] = field(default_factory=list)  # setup problems: non-empty = not a valid edge
 
     @property
@@ -99,6 +168,7 @@ class StartupResult:
     edges: list[EdgeStartup]
     vout_nominal: float  # V
     xscope_model: str = "54621A"
+    iin_measured: bool = True  # False with --no-xscope: I_in deliberately not measured
 
     @property
     def issues(self) -> list[str]:
@@ -113,6 +183,7 @@ class StartupResult:
             row |= {f"vout_{k}": v for k, v in e.vout_m.as_dict().items()}
             c = e.iin
             row |= {f"iin_{k}": v for k, v in (c.m if c else NO_METRICS).as_dict().items()}
+            row["en_time_s"] = e.en_timing.time  # startup (rising) or shutdown (falling), from EN_IN
             row |= {
                 "iin_resolved": c.resolved if c else None,
                 "iin_floor_a": c.floor if c else float("nan"),
@@ -145,9 +216,19 @@ class StartupResult:
             "averages": self.averages,
             "load_code": self.load_code,
             "i_load_a": self.i_load,
+            "input_current": f"{self.xscope_model} (INA - INB across R13)"
+            if self.iin_measured
+            else NO_IIN_NOTE,
             "edges": {
                 e.edge: {
                     "vout": e.vout_m.as_dict(),
+                    _en_key(e.edge): e.en_timing.time,
+                    "en_timing": {
+                        "t_en_s": e.en_timing.t_en,
+                        "t_vout_s": e.en_timing.t_vout,
+                        "en_threshold_v": e.en_timing.threshold_v,
+                        "vout_target_v": e.en_timing.target_v,
+                    },
                     "iin": (
                         e.iin.m.as_dict()
                         | {"resolved": e.iin.resolved, "floor_a": e.iin.floor, "zero_v": e.iin.zero_v}
@@ -163,9 +244,16 @@ class StartupResult:
     def report(self) -> str:
         lines = [
             f"Enable startup at VIN {self.vin:.2f} V, load {self.i_load * 1e3:.1f} mA (code {self.load_code}), "
-            f"{self.averages} averages. VOUT: t = 0 at the EN_CTRL_33 edge (AD2); I_in: t = 0 at EN_AIN "
-            f"(the {self.xscope_model}'s trigger), zeroed at the disabled level:"
+            f"{self.averages} averages. VOUT: t = 0 at the EN_CTRL_33 edge (AD2)"
+            + (
+                f"; I_in: t = 0 at EN_AIN (the {self.xscope_model}'s trigger), zeroed at the disabled level:"
+                if self.iin_measured
+                else ":"
+            )
         ]
+
+        def ms(x):
+            return "n/a" if not np.isfinite(x) else f"{x * 1e3:.3f} ms"
 
         def us(x):
             return "n/a" if not np.isfinite(x) else f"{x * 1e6:.1f} us"
@@ -181,9 +269,17 @@ class StartupResult:
                 f"    VOUT   {v.before:.4f} -> {v.after:.4f} V;  10 % at {us(v.t10)}, 90 % at {us(v.t90)} "
                 f"({word} {us(v.rise_time)}), settled ({us(v.t_settle)}), overshoot {v.overshoot * 100:.1f} %"
             )
+            et = e.en_timing
+            if e.edge == "rising":
+                what = f"to VOUT at {STARTUP_FRACTION:.0%} ({et.target_v:.3f} V)"
+                name = "startup "
+            else:
+                what = f"to VOUT at {SHUTDOWN_FRACTION:.0%} ({et.target_v:.3f} V)"
+                name = "shutdown"
+            lines.append(f"    {name} {ms(et.time)} from EN_IN crossing {et.threshold_v:.2f} V {what}")
             c = e.iin
             if c is None:
-                lines.append("    I_in   not measured")
+                lines.append("    I_in   " + ("not measured" if self.iin_measured else NO_IIN_NOTE))
             elif not c.resolved:
                 # the level change is quantisation, but an inrush spike well above the floor is real
                 peak = f";  peak {c.m.peak * 1e3:.1f} mA" if abs(c.m.peak) >= c.floor else ""
@@ -199,8 +295,15 @@ class StartupResult:
         return "\n".join(lines)
 
 
-def wiring(bench: Bench, su: StartupConfig) -> list[str]:
-    """Wiring lines shown before the run, one connection per line (see the module docstring)."""
+def _en_key(edge: str) -> str:
+    return "startup_s" if edge == "rising" else "shutdown_s"
+
+
+def wiring(bench: Bench, su: StartupConfig, measure_iin: bool = True) -> list[str]:
+    """Wiring lines shown before the run, one connection per line (see the module docstring).
+
+    measure_iin=False leaves out the 54621A's connections (--no-xscope).
+    """
     cfg = bench.cfg
     b = cfg.board
     lines = [
@@ -209,20 +312,23 @@ def wiring(bench: Bench, su: StartupConfig) -> list[str]:
         *w.enable_dio(cfg),
         w.scope_vout(cfg),
         w.scope(cfg, "ref", b.enable_ldo_in, note="EN_IN, the LDO's enable"),
-        f"54621A ch{su.xscope_ina_channel}+ -> J13 pin 1 (INA), 54621A ch{su.xscope_ina_channel} ground -> "
-        f"{b.probe_gnd}",
-        f"54621A ch{su.xscope_inb_channel}+ -> J13 pin 2 (INB), 54621A ch{su.xscope_inb_channel} ground -> "
-        f"{b.probe_gnd}",
-        f"54621A Ext Trig -> EN_AIN (TP6) ({su.xscope_trigger_high:g} V logic, the trigger)",
-        "54621A ground clips on GND only, never on INB: its grounds and the AD2's are all common",
     ]
+    if measure_iin:
+        lines += [
+            f"54621A ch{su.xscope_ina_channel}+ -> J13 pin 1 (INA), 54621A ch{su.xscope_ina_channel} ground -> "
+            f"{b.probe_gnd}",
+            f"54621A ch{su.xscope_inb_channel}+ -> J13 pin 2 (INB), 54621A ch{su.xscope_inb_channel} ground -> "
+            f"{b.probe_gnd}",
+            f"54621A Ext Trig -> EN_AIN (TP6) ({su.xscope_trigger_high:g} V logic, the trigger)",
+            "54621A ground clips on GND only, never on INB: its grounds and the AD2's are all common",
+        ]
     if su.load_code:
         lines += w.load_bank(cfg)
     return [*lines, w.ad2_gnd(cfg)]
 
 
 def _capture_edge(
-    bench: Bench, su: StartupConfig, setups, edge: str
+    bench: Bench, su: StartupConfig, setups, edge: str, measure_iin: bool = True
 ) -> tuple[Capture, list[str], dict | None, str | None]:
     """`su.averages` AD2 captures of one enable edge, averaged, plus the 54621A's average of the same edges.
 
@@ -232,8 +338,10 @@ def _capture_edge(
     """
     on = edge == "rising"
     pin = bench.cfg.enable.dio_pin
-    xs, x_issue, x_traces = bench.xscope, None, None
-    if xs is None:
+    xs, x_issue, x_traces = (bench.xscope if measure_iin else None), None, None
+    if not measure_iin:
+        x_issue = NO_IIN_NOTE
+    elif xs is None:
         x_issue = bench.xscope_issue or "the 54621A isn't connected (no [xscope], or it is disabled)"
     elif xs.busy:
         xs, x_issue = None, f"skipped: the {xs.model} is still busy from an earlier edge (press Run/Stop)"
@@ -370,17 +478,18 @@ def _vout_issues(bench: Bench, su: StartupConfig, edge: str, vm: StepMetrics) ->
     return issues
 
 
-def run(bench: Bench, su: StartupConfig) -> StartupResult:
+def run(bench: Bench, su: StartupConfig, measure_iin: bool = True) -> StartupResult:
     """Capture each edge in su.edges (see the module docstring for the steps and checks).
 
-    su: the [startup] section. Setup problems are recorded per edge, never raised.
+    su: the [startup] section. measure_iin: False (--no-xscope) skips the 54621A, and the missing input
+    current is then a note, not a setup problem. Setup problems are recorded per edge, never raised.
     """
     a = bench.cfg.ad2
     nom = bench.cfg.dut.vout_nominal
     bench.loadbank.require([su.load_code])  # dut.i_max with any external load, before power-up
     bench.confirm_wiring(
         "enable startup",
-        wiring(bench, su),
+        wiring(bench, su, measure_iin),
         ref_probe=("en_in", 0),
         en_pin=bench.cfg.enable.dio_pin,
     )
@@ -398,13 +507,16 @@ def run(bench: Bench, su: StartupConfig) -> StartupResult:
 
     edges = []
     for edge in su.edges:
-        cap, issues, x_traces, x_issue = _capture_edge(bench, su, setups, edge)
+        cap, issues, x_traces, x_issue = _capture_edge(bench, su, setups, edge, measure_iin)
         t = cap.time
         vout, en_in = cap.channel(a.vout_channel), cap.channel(a.ref_channel)
         vm = step_metrics(t, vout, su.settle_fraction)
         issues += _vout_issues(bench, su, edge, vm)
+        et = en_timing(t, en_in, vout, edge, su.vin / 2, vm.before, vm.after)
         iin = None
-        if x_traces is None:
+        if not measure_iin:
+            pass  # I_in deliberately not measured: recorded in the summary, not an issue
+        elif x_traces is None:
             issues.append(f"the input current wasn't measured ({x_issue})")
         else:
             ina, inb = x_traces[su.xscope_ina_channel], x_traces[su.xscope_inb_channel]
@@ -412,12 +524,12 @@ def run(bench: Bench, su: StartupConfig) -> StartupResult:
                 if clipped := _clip_issue(tr.v, su, name, ch):
                     issues.append(clipped)
             iin = _shunt(ina.t, ina.v, inb.v, su, edge)
-        edges.append(EdgeStartup(edge, t, vout, en_in, vm, iin, list(dict.fromkeys(issues))))
+        edges.append(EdgeStartup(edge, t, vout, en_in, vm, iin, et, list(dict.fromkeys(issues))))
         if issues:
             log.warning("%s edge: %d setup issue(s), see the plot", edge, len(issues))
     bench.set_enable(False)
     bench.loadbank.off()
-    return StartupResult(su.vin, su.averages, su.load_code, i_load, edges, nom, model)
+    return StartupResult(su.vin, su.averages, su.load_code, i_load, edges, nom, model, measure_iin)
 
 
 def plot(res: StartupResult, dut: str):
@@ -442,9 +554,8 @@ def plot(res: StartupResult, dut: str):
         ax_e.plot(x, e.en_in, color=plotting.SERIES[3], lw=1.2, zorder=3)
         c = e.iin
         if c is None:
-            ax_i.text(
-                0.5, 0.5, "I_in not measured", transform=ax_i.transAxes, ha="center", color=plotting.INK_2
-            )
+            label = "I_in not measured" if res.iin_measured else f"I_in {NO_IIN_NOTE}"
+            ax_i.text(0.5, 0.5, label, transform=ax_i.transAxes, ha="center", color=plotting.INK_2)
         else:
             ax_i.plot(c.t * scale, c.a * 1e3, color=plotting.SERIES[1], lw=1.2, zorder=3)
             if valid and c.resolved:

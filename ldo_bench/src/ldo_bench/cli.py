@@ -298,7 +298,7 @@ def _need_xscope(cfg: BenchConfig) -> None:
     if cfg.xscope is None or not cfg.xscope.enabled:
         _fail(
             "enable-startup reads the input current with the 54621A (INA - INB across R13): the config's "
-            "[xscope] must be enabled"
+            "[xscope] must be enabled, or pass --no-xscope for VOUT timing only"
         )
 
 
@@ -1380,6 +1380,13 @@ def enable_startup(
         str | None, typer.Option(help="Load during the edges: code or current, e.g. 4 or 19mA")
     ] = None,
     ext_load_ohm: ExtLoadOpt = None,
+    no_xscope: Annotated[
+        bool,
+        typer.Option(
+            "--no-xscope",
+            help="Skip the 54621A: VOUT timing only, the input current recorded as not measured (not an issue)",
+        ),
+    ] = False,
     out: OutOpt = Path("results"),
     sim: SimOpt = False,
     save_sim: SaveSimOpt = False,
@@ -1399,12 +1406,13 @@ def enable_startup(
         window=None if window_ms is None else window_ms * 1e-3,
         load_code=_load_code(cfg, load),
     )
-    _need_xscope(cfg)
+    if not no_xscope:
+        _need_xscope(cfg)
     _run(
         cfg,
         config,
         proc,
-        lambda b: proc.run(b, su),
+        lambda b: proc.run(b, su, measure_iin=not no_xscope),
         out=out,
         sim=sim,
         save_sim=save_sim,
@@ -1412,7 +1420,7 @@ def enable_startup(
         ad=ad_serial,
         yes=yes,
         use_dmm=False,
-        use_xscope=True,
+        use_xscope=not no_xscope,
     )
 
 
