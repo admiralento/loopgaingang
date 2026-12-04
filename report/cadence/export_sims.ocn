@@ -33,8 +33,11 @@ exportListOnly = nil              ; t: list analyses and signals only; nil: writ
 ;; list(name psfDir analysis signals)
 ;;   name      CSV file name without .csv: what report/figures.toml's `sim` points at
 ;;   psfDir    the run's psf folder
-;;   analysis  'tran or 'dc
-;;   signals   net names, e.g. "/vout", or a terminal current as "I:/V0/PLUS"
+;;   analysis  'tran, 'dc or 'ac
+;;   signals   net names, e.g. "/vout"; a terminal current as "I:/V0/PLUS", or "-I:/V0/PLUS" for
+;;             minus it (a supply's terminal current is negative while it sources: "-I:" gives the
+;;             input current as a positive number); with 'ac, "PSRR:/vcc:/vout" for
+;;             dB20(v("/vcc") / v("/vout")), the PSRR in dB that report/make_figures.py's psrr kind plots
 exportJobs = list(
   list("line_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.263/psf/Line_tran/psf"  'tran  list("/vout" "/vcc"))
   ;; list("load_tran"  "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_tran/psf"  'tran  list("/vout" "/vcc" "I:/I72/PLUS"))
@@ -42,14 +45,29 @@ exportJobs = list(
   ;; list("line_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Line_reg/psf"   'dc    list("/vout"))
   ;; list("load_reg"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Load_reg/psf"   'dc    list("/vout"))
   ;; list("temp"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.262/psf/Temp_stab/psf"   'dc    list("/vref" "/vout"))
+  ;; PEX, TT, from the same setup as the others (set the history and test folder names):
+  ;; list("psrr"     "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.NNN/psf/PSRR/psf"     'ac    list("PSRR:/vcc:/vout"))
+  ;; list("en_iin"   "/home/users/afarmer8/simulation/grp1_lib/en_ldo_layout_tb/maestro_372b/results/maestro/Interactive.NNN/psf/En_tran/psf"   'tran  list("-I:/V0/PLUS" "/vout" "/en_analog"))
 ) 
 ;; --- No edits needed below ------------------------------------------------------------------
 
 procedure(exportWave(signal)
-  ;; "I:/V0/PLUS" is a terminal current; anything else a node voltage. nil if it isn't saved.
-  if(rexMatchp("^I:" signal)
-    then i(substring(signal 3))
-    else v(signal))
+  ;; "I:/V0/PLUS" is a terminal current, "-I:/V0/PLUS" minus it, "PSRR:/vcc:/vout" (an 'ac run)
+  ;; dB20(v("/vcc") / v("/vout")); anything else a node voltage. nil if it isn't saved.
+  let((parts w)
+    cond(
+      (rexMatchp("^-I:" signal)
+        w = i(substring(signal 4))
+        when(w -w))
+      (rexMatchp("^I:" signal) i(substring(signal 3)))
+      (rexMatchp("^PSRR:" signal)
+        parts = parseString(substring(signal 6) ":")
+        unless(length(parts) == 2
+          error("%s: write it as PSRR:<input net>:<output net>, e.g. PSRR:/vcc:/vout
+" signal))
+        when(v(car(parts)) && v(cadr(parts))
+          dB20(v(car(parts)) / v(cadr(parts)))))
+      (t v(signal))))
 )
 
 procedure(exportModels(psfDir)
