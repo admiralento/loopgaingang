@@ -95,6 +95,20 @@ zoom_us = { rising = [-100, 13500], falling = [-100, 10000] }   # sim and measur
 sim_axis = "both"
 
 [[figure]]
+name = "enable_20261204"
+kind = "enable-startup"
+title = "Enable (2026-12-04 run)"
+sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5, as this run); EN on at 0.5000025 s, off at 0.30005 s
+measured = "../char_results/20261204-122746_JAFWAK_enable-startup"   # enable-startup --no-xscope (AD2 only), copied from results/
+# C_OUT = 10 µF, as on 12-02. VOUT leaves 0 V ~0.25 ms after EN (sim PEX: ~2.2 ms; 12-02 run: ~11 ms)
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK, 8 averages)"
+sim_edges = [0.5000025, 0.30005]
+window_us = [-1500, 17500]                                  # within the measured capture (-1998 to 17988 µs)
+zoom_us = { rising = [-100, 7000], falling = [-100, 10000] }    # both ramps; the measured ~5 ms fall
+sim_axis = "both"
+
+[[figure]]
 name = "line_tran"
 kind = "line-tran"
 title = "Line transient"

@@ -21,6 +21,16 @@ New, for Tests 5 onward (not run yet): `enable-sine --output vout` (Test 5), `li
 (Test 7, Method B). The 1 mA the plan got from 1.2 kOhm on J5 is now load code 1, so `--ext-load-ohm`
 isn't needed for Tests 6-8; load-tran steps 1 <-> 20.04 mA (codes 1 <-> 22).
 
+## 2026-12-04: `enable-startup` on JAFWAK, the first runs of `--no-xscope` and the EN-referenced times
+
+VIN 1.80 V, load code 5 (4.6 mA), 8 averages, 20 ms window, C_OUT = 10 µF. Results in `results/enable-startup/`; the valid run is copied unchanged to `char_results/`.
+
+- **`20261204-121845_..._INVALID`** (without `--no-xscope`, 54621A not found) and **`20261204-122620_..._INVALID`** (`--no-xscope`): VOUT reached only **0.94 V** after enabling (0.87 V before disabling), and EN_IN ended at **1.33 V** instead of 1.80 V. Cause not recorded; the next run, a minute later, was normal.
+- **`20261204-122746_JAFWAK_enable-startup`** (`--no-xscope`, valid): VOUT leaves 0 V (1 %) **0.25 ms** after the edge; 10 % at 0.28 ms, 90 % at 1.20 ms. From EN_IN crossing 0.9 V: **startup 2.24 ms** (to 99 %), **shutdown 5.30 ms** (to 10 %). Figure: `report/figures/enable_20261204*`.
+- **Against the simulations** (same definitions): PEX (`sim_results/en_tran.csv`) 6.00 / 4.99 ms; schematic (Joseph's `joseph/sim_vs_meas`) 4.09 / 4.97 ms. The shutdown matches both. The startup is faster than both: the PEX sim waits **~2.2 ms** with VOUT at exactly 0 V before it moves, the schematic sim **0.38 ms**, the board 0.25 ms. So the PEX wait is probably something the extraction adds; only `/vout` and `/en_analog` are exported, so the cause can't be seen yet (needs VREF, EN_OUT / the LDO's enable input, the pass gate and the bias / BGR startup nodes from `En_tran`). In the PEX sim EN stalls at ~0.80 V for a moment at 2.2 µs with a ±120 µV kick on VOUT, which looks like the comparator switching within microseconds (an inference).
+- **The 12-02 run's ~11 ms wait didn't recur.** Not explained.
+- **EN_IN's probe point is still unconfirmed**, so the EN-referenced times assume scope 2 is on EN_IN.
+
 ## 2026-12-03: `psrr --meter sa` on JAFWAK (three tries, none valid); Joseph's 2026-12-02 `enable-startup` against the sim
 
 **psrr** (`--meter sa`, default JAFWAK settings: VIN 1.80 V ± 50 mV, load code 22 = 20.04 mA, 100 Hz–1 MHz):

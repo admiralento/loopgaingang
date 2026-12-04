@@ -170,13 +170,13 @@ Each run writes a folder under `results/<test>/`, e.g. `results/load-tran/202611
 | psu-check, loadbank-check, load-reg, line-reg, load-tran (demo board) | yes, valid results in [bench-log.md](docs/bench-log.md); load-reg's AD2 / DMM agreement check (2026-11-10) has only flagged on the simulator |
 | E3648A over GPIB (UsbGpib), 34401A over RS-232, AD2 DC / DIO / triggered capture | yes |
 | enable-sine `--shape triangle` (JAFWAK) | yes (2026-11-12), valid; the 1 kHz sine hit an AD2 arm race, fixed but not yet re-run |
-| line-tran, psrr, iq, enable-startup (input current from the 54621A since 2026-11-14) | simulator only (line-tran / psrr on the split-supply U2 since 2026-11-13); enable-startup on JAFWAK: valid run 2026-12-02 (Joseph, 10 µF on VOUT), turn-on delay 11 ms against the sim's 2.3 ms; line-tran on JAFWAK: valid runs 2026-11-19 with the trigger fix and the square (1 mA at 1.75-1.85 V; 18.3 mA only at 1.65-1.75 V, U2's drop puts 1.85 V out of reach), on a modified board (R6 lifted, U2 BW to V−); see bench-log |
+| line-tran, psrr, iq, enable-startup (input current from the 54621A since 2026-11-14) | simulator only (line-tran / psrr on the split-supply U2 since 2026-11-13); enable-startup on JAFWAK: valid runs 2026-12-02 (Joseph, 10 µF on VOUT; 11 ms turn-on delay) and 2026-12-04 (`--no-xscope`; startup 2.24 ms, shutdown 5.30 ms from EN, against the PEX sim's 6.00 / 4.99 ms); line-tran on JAFWAK: valid runs 2026-11-19 with the trigger fix and the square (1 mA at 1.75-1.85 V; 18.3 mA only at 1.65-1.75 V, U2's drop puts 1.85 V out of reach), on a modified board (R6 lifted, U2 BW to V−); see bench-log |
 | `--vref ext` (PSU OUT2 on VREF_IN) and `compare` | simulator only |
 | `line-tran --vref ad2`, `--vref-v` (added 2026-11-20) | simulator only |
 | HP 8591E: `ID?` / `REV?` / `SER?` (2026-11-20) | yes, over the UsbGpib adapter |
 | `psrr --meter sa` (8591E on VOUT through U4, added 2026-11-20) | ran 2026-11-20, invalid (in-run path gain); with `sa-path-cal`'s curve: ran 2026-11-20 (1 mA) and 2026-12-03 (20 mA, invalid: W1 capped at `dut.vin_max` left 2–3 mV for the sine); see bench-log |
 | `sa-path-cal` (added 2026-11-20) | simulator only |
-| `enable-startup --no-xscope` and the EN-referenced startup / shutdown times (added 2026-12-04) | simulator only; the timing code reproduces `joseph/sim_vs_meas`'s 13.08 / 5.31 ms on the 2026-12-02 waveforms |
+| `enable-startup --no-xscope` and the EN-referenced startup / shutdown times (added 2026-12-04) | yes (2026-12-04, valid run on JAFWAK); the timing code also reproduces `joseph/sim_vs_meas`'s 13.08 / 5.31 ms on the 2026-12-02 waveforms |
 | `sa-check`, the 8591E driver's other commands (added 2026-11-20) | yes (2026-11-20): every command accepted; calibrator −20.52 dBm at 300.003 MHz (−0.52 dB) |
 | `vref-line`, `temp`, `enable-sine --shape square`, `--enable dio` (added 2026-11-13) | simulator only |
 | `temp`: VS_BUFF from PSU OUT2 instead of a separate supply (added 2026-11-21) | simulator only; JAFWAK now uses `vs_buff_source = "external"` |
