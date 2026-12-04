@@ -21,6 +21,20 @@ New, for Tests 5 onward (not run yet): `enable-sine --output vout` (Test 5), `li
 (Test 7, Method B). The 1 mA the plan got from 1.2 kOhm on J5 is now load code 1, so `--ext-load-ohm`
 isn't needed for Tests 6-8; load-tran steps 1 <-> 20.04 mA (codes 1 <-> 22).
 
+## 2026-12-03: `psrr --meter sa` on JAFWAK (three tries, none valid); Joseph's 2026-12-02 `enable-startup` against the sim
+
+**psrr** (`--meter sa`, default JAFWAK settings: VIN 1.80 V ± 50 mV, load code 22 = 20.04 mA, 100 Hz–1 MHz):
+- **`20261203-181424_JAFWAK_psrr_INVALID`:** rails up, interlock passed, but **W1 played only 1.93 mV**, so VIN carried 0.16–2.0 mV and every point is flagged. Cause in the data: to hold VIN at 1.800 V, W1 sat at **1.898 V** (U2 drops ~97 mV at 20 mA, ~4.8 Ω), and psrr caps W1's peak at `dut.vin_max` = 1.9 V, leaving 1.9 mV for the sine. The analyzer read −95.6 to −99.8 dBm (3–5 µV); the calibration check had no usable point.
+- **Second try (no folder):** the rail ramp tripped at VS_BUFF +0.70 V / V− −0.70 V with W1 at 0 V: **VIN read −0.277 V** (window −0.1…+0.3 V). Rails came down and shutdown completed; exit 1, nothing saved (an interlock trip stops before measuring). Cause not established; the next run's rails came up normally.
+- **`20261203-182524_JAFWAK_psrr_INVALID`:** the same as the first: W1 at 1.897 V DC, sine capped at 3.13 mV (1.9 − 1.897), VIN 2.6–3.2 mV below 20 kHz.
+- **Why 2026-11-20 worked and today didn't:** those runs were at 1 mA, where U2 drops ~5 mV. **Next:** `--load 1mA`, or a lower `--vin`; letting psrr use `line_tran.w1_max` (1.95 V) would loosen a safety limit and needs approval. Joseph's `3132602` on `origin/joseph` ("psrr: make room for the sine when calibration leaves W1 at its ceiling") addresses this case; not merged.
+- **Also seen:** `meta.json` has `started` = `finished` and leaves the 8591E out of `instruments`, in both runs (and in Joseph's enable run). Looks like a metadata bug; not investigated.
+
+**enable-startup, sim vs measured** (`report/figures/enable_20261202*`, run `char_results/20261202-193440_JAFWAK_enable-startup` by Joseph, taken from `origin/joseph` `033e26c`; load code 5 = 4.6 mA, 54621A, 20 ms window; `meta.json` says the code was dirty, on `ac04e8b`):
+- **C_OUT = 10 µF** on this run (Alek, 2026-12-03); the 11-14 run had a much smaller cap.
+- **Shutdown** now follows the sim almost exactly: 90 %→10 % in 5.06 ms, τ ≈ 2.3 ms, about 9 µF at 259 Ω, consistent with 10 µF. The 11-14 run fell in ~2 µs.
+- **Startup:** VOUT stays at 0 V for **10.9 ms** after the enable edge (t10 11.1 ms), against ~2.3 ms in the sim and ~0.2 ms in the 11-14 run. The 10–90 % rise is unchanged (0.90 ms against 0.92 ms on 11-14), so the cap doesn't set the ramp, and it doesn't explain the delay. **Not explained yet:** what else changed between the runs (bias / BGR startup, how EN reached the chip, the trigger, Joseph's uncommitted code).
+
 ## 2026-11-21 (evening): `temp` cold run and `temp --heater` hot run on JAFWAK, joined by `temp-curve`
 
 Results in `char_results/` (moved there from `results/` by hand). VS_BUFF from a separate supply; load code 1 (1 mA) throughout; an opaque box over the board.
