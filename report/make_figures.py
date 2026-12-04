@@ -42,8 +42,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
-Kind = Literal["load-reg", "line-reg", "temp-curve", "load-tran", "line-tran", "enable-startup"]
+Kind = Literal["load-reg", "line-reg", "temp-curve", "psrr", "load-tran", "line-tran", "enable-startup"]
 TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
+Quantity = Literal["vout", "vref", "iin"]
 Span = tuple[float, float]
 
 # --- Style: one look for every figure in the report --------------------------------------------
@@ -88,11 +89,15 @@ STYLE = {
 }
 
 VOUT_LABEL = r"$V_{OUT}$ (V)"
-QUANTITY_TEX = {"vout": r"$V_{OUT}$", "vref": r"$V_{REF}$"}
+QUANTITY_TEX = {"vout": r"$V_{OUT}$", "vref": r"$V_{REF}$", "iin": r"$I_{IN}$"}
+# The plotted unit of each quantity and the factor from the files' SI unit (V or A) to it.
+QUANTITY_UNIT: dict[str, tuple[str, float]] = {"vout": ("V", 1.0), "vref": ("V", 1.0), "iin": ("mA", 1e3)}
+PSRR_LABEL = "PSRR (dB)"
 X_LABELS: dict[str, str] = {
     "load-reg": r"$I_{LOAD}$ (mA)",
     "line-reg": r"$V_{IN}$ (V)",
     "temp-curve": "Temperature (°C)",
+    "psrr": "Frequency (Hz)",
     "load-tran": "Time from the load step",
     "line-tran": "Time from the VIN step",
     "enable-startup": "Time from the enable edge",
@@ -130,9 +135,11 @@ class FigureSpec(BaseModel):
     title: str = ""
     sim: Path
     sim_signal: str = Field("/vout", description="which signal of the sim export to plot")
-    measured_signal: Literal["vout", "vref"] = Field(
+    measured_signal: Quantity = Field(
         "vout",
-        description="the measured quantity: VOUT, or (temp-curve) VREF, the DMM's reading at TP3",
+        description="the measured quantity: VOUT, (temp-curve) VREF, the DMM's reading at TP3, or "
+        "(enable-startup) IIN, the input current from waveform_<edge>_iin.csv. psrr figures always "
+        "plot psrr_db and leave this at its default",
     )
     measured: Path
     sim_label: str = "Simulation"
@@ -186,6 +193,16 @@ class FigureSpec(BaseModel):
             raise ValueError(
                 "measured_signal = 'vref' is for temp-curve figures only (the run that reads VREF)"
             )
+        if self.measured_signal == "iin" and self.kind != "enable-startup":
+            raise ValueError(
+                "measured_signal = 'iin' is for enable-startup figures only (the run that saves IIN)"
+            )
+        if self.measured_signal == "iin" and self.sim_axis != "shared":
+            raise ValueError("measured_signal = 'iin' is drawn on a shared axis only (sim_axis = 'shared')")
+        if self.kind == "psrr" and self.sim_axis != "shared":
+            raise ValueError("psrr figures are drawn on a shared axis only (sim_axis = 'shared')")
+        if self.kind == "psrr" and self.vout_range is not None:
+            raise ValueError("vout_range isn't used on psrr figures (the axis is PSRR in dB)")
         if self.vout_range is not None and not self.vout_range[0] < self.vout_range[1]:
             raise ValueError(f"vout_range must be [low, high] with low < high, got {self.vout_range}")
         transient = self.kind in TRANSIENT_KINDS
@@ -229,9 +246,49 @@ def _expand(spec: FigureSpec) -> list[FigureSpec]:
     ]
 
 
+DEFAULT_PSRR_FREQS_HZ = (100.0, 1e3, 1e4, 1e5, 1e6)
+
+
+class SummarySpec(BaseModel):
+    """[summary]: a table of single numbers, each worked out the same way from the sim and the
+    measured run of a figure already in the manifest (named here by its `name`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        "summary", pattern=r"^[A-Za-z0-9_-]+$", description="output file name, without extension"
+    )
+    title: str = "Simulation vs. measurement"
+    sim_label: str = "Simulation"
+    measured_label: str = "Measured"
+    enable: str | None = Field(
+        None,
+        description="an enable-startup figure (VOUT): start-up time (EN edge to VOUT at 99 %), shutdown "
+        "time (EN edge to VOUT at 10 %), and VOUT while enabled",
+    )
+    line_reg: str | None = Field(
+        None, description="a line-reg figure: dropout (VIN - VOUT where VOUT is 1 % below its value at 1.8 V)"
+    )
+    psrr: str | None = Field(None, description="a psrr figure: PSRR at each of psrr_freqs_hz")
+    psrr_freqs_hz: list[float] = Field(default_factory=lambda: list(DEFAULT_PSRR_FREQS_HZ), min_length=1)
+
+    def sources(self) -> dict[str, str]:
+        """{figure name: the kind it must be}, for the figures this table reads."""
+        want = {"enable": "enable-startup", "line_reg": "line-reg", "psrr": "psrr"}
+        return {getattr(self, key): kind for key, kind in want.items() if getattr(self, key) is not None}
+
+    @model_validator(mode="after")
+    def _something(self) -> SummarySpec:
+        if not self.sources():
+            raise ValueError("[summary] needs at least one of enable, line_reg, psrr")
+        if any(not (math.isfinite(f) and f > 0) for f in self.psrr_freqs_hz):
+            raise ValueError(f"psrr_freqs_hz must be frequencies > 0 Hz, got {self.psrr_freqs_hz}")
+        return self
+
+
 class Manifest(BaseModel):
-    """figures.toml: an optional same_models check and a list of [[figure]] tables, names unique
-    (after sim_axis 'both' adds its _own_axis copy)."""
+    """figures.toml: an optional same_models check, a list of [[figure]] tables, names unique
+    (after sim_axis 'both' adds its _own_axis copy), and an optional [summary] table."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -240,6 +297,7 @@ class Manifest(BaseModel):
         description="refuse to draw unless every sim records the same model library (modelFiles)",
     )
     figure: list[FigureSpec] = Field(min_length=1)
+    summary: SummarySpec | None = None
 
     def figures(self) -> list[FigureSpec]:
         return [one for spec in self.figure for one in _expand(spec)]
@@ -250,6 +308,19 @@ class Manifest(BaseModel):
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
             raise ValueError(f"figure names must be unique: {', '.join(dupes)}")
+        if self.summary is not None:
+            if self.summary.name in names:
+                raise ValueError(f"[summary] name {self.summary.name!r} is also a figure's name")
+            by_name = {f.name: f for f in self.figure}
+            for ref, kind in self.summary.sources().items():
+                if ref not in by_name:
+                    raise ValueError(f"[summary] names figure {ref!r}, which isn't in the manifest")
+                if by_name[ref].kind != kind:
+                    raise ValueError(
+                        f"[summary] needs {ref!r} to be a {kind} figure, it is {by_name[ref].kind}"
+                    )
+                if by_name[ref].measured_signal != "vout":
+                    raise ValueError(f"[summary] needs {ref!r} to plot VOUT (measured_signal = 'vout')")
         return self
 
 
@@ -404,14 +475,19 @@ class MeasuredRun:
     vout: np.ndarray
     meta: dict = field(default_factory=dict)
     edges: dict[str, list[tuple[np.ndarray, np.ndarray]]] = field(default_factory=dict)
+    # psrr: True where the bench's floor_limited column says the point is only a lower bound (the
+    # VOUT ripple was at the meter's floor). Same order as x; empty for other kinds.
+    floor_limited: np.ndarray = field(default_factory=lambda: np.array([], dtype=bool))
 
 
 # DC tests: the file with the points, and its x column. temp-curve: one row per temperature bin,
 # the mean of the runs in it (temp_c is the bin's mean TMP235 temperature, vout_v its mean VOUT).
+# psrr: one row per frequency (Hz), psrr_db in dB.
 _DC_DATA = {
     "load-reg": ("data.csv", "i_est_a"),
     "line-reg": ("data.csv", "vin_v"),
     "temp-curve": ("curve.csv", "temp_c"),
+    "psrr": ("data.csv", "frequency_hz"),
 }
 
 
@@ -427,8 +503,9 @@ def _read_json(path: Path) -> dict:
 def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
     """Load a saved run for `kind`. Refuses invalid, partial and simulated runs, and other tests.
 
-    quantity: the measured column, "vout" (vout_v) or "vref" (vref_v, temp-curve only). The run's
-    values land in MeasuredRun.vout either way.
+    quantity: the measured column, "vout" (vout_v), "vref" (vref_v, temp-curve only) or "iin"
+    (iin_a from waveform_<edge>_iin.csv, enable-startup only). The run's values land in
+    MeasuredRun.vout (or its edges) either way. psrr runs always read psrr_db (dB).
     """
     if not folder.is_dir():
         raise ReportInputError(f"no run folder at {folder}")
@@ -443,9 +520,9 @@ def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
     if summary.get("valid") is not True:
         raise ReportInputError(f"{folder.name}: not a valid run: {summary.get('issues')}")
     if kind in TRANSIENT_KINDS:
-        return _read_transient(folder, kind, summary)
+        return _read_transient(folder, kind, summary, quantity)
     data_file, xcol = _DC_DATA[kind]
-    ycol = f"{quantity}_v"
+    ycol = "psrr_db" if kind == "psrr" else f"{quantity}_v"
     try:
         with (folder / data_file).open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
@@ -461,7 +538,17 @@ def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
     if len(x) < 2 or not (np.all(np.isfinite(x)) and np.all(np.isfinite(v))):
         raise ReportInputError(f"{folder.name}/{data_file}: needs at least two finite points")
     order = np.argsort(x, kind="stable")
-    return MeasuredRun(folder, kind, summary, x[order], v[order], meta)
+    floor = np.array([], dtype=bool)
+    if kind == "psrr":
+        if np.any(x <= 0):
+            raise ReportInputError(f"{folder.name}/{data_file}: {xcol} must be > 0 Hz")
+        flags = [str(r.get("floor_limited", "")).strip() for r in rows]
+        if any(f not in ("True", "False") for f in flags):
+            raise ReportInputError(
+                f"{folder.name}/{data_file}: floor_limited must be True or False on every row"
+            )
+        floor = np.array([f == "True" for f in flags])[order]
+    return MeasuredRun(folder, kind, summary, x[order], v[order], meta, floor_limited=floor)
 
 
 def read_run_for(spec: FigureSpec) -> MeasuredRun:
@@ -469,18 +556,18 @@ def read_run_for(spec: FigureSpec) -> MeasuredRun:
     return read_run(spec.measured, spec.kind, spec.measured_signal)
 
 
-def _read_capture(folder: Path, name: str) -> tuple[np.ndarray, np.ndarray]:
-    """(t_s, vout_v) from one waveform CSV: finite, at least two points, t increasing."""
+def _read_capture(folder: Path, name: str, ycol: str = "vout_v") -> tuple[np.ndarray, np.ndarray]:
+    """(t_s, ycol) from one waveform CSV: finite, at least two points, t increasing."""
     path = folder / name
     try:
         with path.open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
         t = np.array([float(r["t_s"]) for r in rows])
-        v = np.array([float(r["vout_v"]) for r in rows])
+        v = np.array([float(r[ycol]) for r in rows])
     except FileNotFoundError as e:
         raise ReportInputError(f"missing {name} in {folder}") from e
     except (KeyError, TypeError, ValueError) as e:
-        raise ReportInputError(f"{folder.name}/{name}: needs numeric t_s and vout_v columns ({e})") from e
+        raise ReportInputError(f"{folder.name}/{name}: needs numeric t_s and {ycol} columns ({e})") from e
     if len(t) < 2 or not (np.all(np.isfinite(t)) and np.all(np.isfinite(v))):
         raise ReportInputError(f"{folder.name}/{name}: needs at least two finite points")
     if not np.all(np.diff(t) > 0):
@@ -500,10 +587,13 @@ def capture_for(
     raise ReportInputError(f"{spec.name}: no measured {edge} capture covers {span_us} µs (have {have})")
 
 
-def _read_transient(folder: Path, kind: Kind, summary: dict) -> MeasuredRun:
+def _read_transient(folder: Path, kind: Kind, summary: dict, quantity: str = "vout") -> MeasuredRun:
     """Both edges' averaged VOUT (the bench's vout_v column; load-tran also saves a smoothed one,
     which isn't used) from waveform_<edge>.csv and, if saved, waveform_long_<edge>.csv. load-tran /
-    line-tran: each edge's loads / VIN levels must be in summary.json."""
+    line-tran: each edge's loads / VIN levels must be in summary.json.
+
+    quantity "iin" (enable-startup): the input current iin_a (A) from waveform_<edge>_iin.csv
+    instead, as the bench saved it (not smoothed)."""
     edges = {}
     for edge in EDGES:
         info = (summary.get("edges") or {}).get(edge)
@@ -512,6 +602,9 @@ def _read_transient(folder: Path, kind: Kind, summary: dict) -> MeasuredRun:
         needs = {"load-tran": ("i_from", "i_to"), "line-tran": ("vin_from", "vin_to")}.get(kind, ())
         if not all(isinstance(info.get(k), int | float) for k in needs):
             raise ReportInputError(f"{folder.name}/summary.json: the {edge} edge has no {' / '.join(needs)}")
+        if quantity == "iin":
+            edges[edge] = [_read_capture(folder, f"waveform_{edge}_iin.csv", "iin_a")]
+            continue
         captures = [_read_capture(folder, f"waveform_{edge}.csv")]
         if (folder / f"waveform_long_{edge}.csv").exists():
             captures.append(_read_capture(folder, f"waveform_long_{edge}.csv"))
@@ -565,16 +658,18 @@ def _check_transient(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
         mt, mv = run.edges[edge][0]
         measured_before = float(np.mean(mv[mt < 0])) if np.any(mt < 0) else float(mv[0])
         full_scale = float(np.max(np.abs(mv)))
+        what = spec.measured_signal.upper()
+        unit, k = QUANTITY_UNIT[spec.measured_signal]
         if abs(before - measured_before) > 0.1 * full_scale:
             raise ReportInputError(
-                f"{spec.name}: sim VOUT is {before:.3f} V just before its {edge} edge at {t0:g} s, "
-                f"the measured run {measured_before:.3f} V: not the same state (is sim_edges right?)"
+                f"{spec.name}: sim {what} is {before * k:.3f} {unit} just before its {edge} edge at {t0:g} s, "
+                f"the measured run {measured_before * k:.3f} {unit}: not the same state (is sim_edges right?)"
             )
         down, up = before - after.min(), after.max() - before
         moved = "up" if up > down else "down"
         if moved != VOUT_MOVES[spec.kind][edge]:
             raise ReportInputError(
-                f"{spec.name}: the sim's {edge} edge at {t0:g} s moves VOUT {moved}; that edge moves it "
+                f"{spec.name}: the sim's {edge} edge at {t0:g} s moves {what} {moved}; that edge moves it "
                 f"{VOUT_MOVES[spec.kind][edge]} (sim_edges swapped?)"
             )
 
@@ -590,6 +685,16 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
             raise ReportInputError(
                 f"{spec.sim.name}: X should be the temperature in °C, got {sim.x.min():g} to {sim.x.max():g}"
             )
+    elif spec.kind == "psrr":
+        if sim.x.min() <= 0 or sim.x.max() > 1e10:
+            raise ReportInputError(
+                f"{spec.sim.name}: X should be the frequency in Hz, got {sim.x.min():g} to {sim.x.max():g}"
+            )
+        if np.max(np.abs(sim.y)) > 200:
+            raise ReportInputError(
+                f"{spec.sim.name}: Y should be PSRR in dB, goes to {np.max(np.abs(sim.y)):g} (a ratio, not dB20?)"
+            )
+        _check_iload(spec, sim, run)
     elif spec.kind == "load-reg":
         if sim.x.min() < 0 or sim.x.max() > 1:
             raise ReportInputError(
@@ -629,6 +734,15 @@ def _conditions(kind: Kind, run: MeasuredRun) -> str:
         return rf"$V_{{IN}}$ = {s['vin_set']:.2f} V"
     if kind == "line-reg" and isinstance(s.get("i_load_a"), int | float):
         return rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA"
+    if kind == "psrr":
+        parts = []
+        if isinstance(s.get("vin_dc_v"), int | float):
+            parts.append(rf"$V_{{IN}}$ = {s['vin_dc_v']:.2f} V")
+        if isinstance(s.get("i_load_a"), int | float):
+            parts.append(rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA")
+        if isinstance(s.get("amplitude_v"), int | float):
+            parts.append(f"{s['amplitude_v'] * 1e3:.0f} mV ripple")
+        return "  ·  ".join(parts)
     vin = (run.meta.get("curve_settings") or {}).get("vin")
     if kind == "temp-curve" and isinstance(vin, int | float):
         return rf"$V_{{IN}}$ = {vin:.2f} V"
@@ -679,6 +793,8 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
     st, sv = sim_edge(spec, sim, edge)
     mt, mv = capture_for(spec, run, edge, span_us)
     st, mt = st * 1e6, mt * 1e6  # µs
+    y_unit, y_k = QUANTITY_UNIT[spec.measured_signal]  # A -> mA for IIN; V stays V
+    sv, mv = sv * y_k, mv * y_k
     m_sel = (mt >= span_us[0]) & (mt <= span_us[1])
     s_in = (st >= span_us[0]) & (st <= span_us[1])
     if not s_in.any() or not m_sel.any():
@@ -692,7 +808,7 @@ def _draw_edge(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, edge: str,
         axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     if spec.sim_axis == "shared":
         ax.plot(st[s_sel] * k, sv[s_sel], color=SIM_COLOR, label=spec.sim_label, zorder=3)
-        ax.set_ylabel(f"{QUANTITY_TEX[spec.measured_signal]} (V)")
+        ax.set_ylabel(f"{QUANTITY_TEX[spec.measured_signal]} ({y_unit})")
         return
     d = _edge_offset(spec, sim, run, edge)
     _own_axis(
@@ -844,7 +960,39 @@ def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     return fig, axes[0]
 
 
+def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+    """PSRR (dB) against frequency (Hz) on a log axis: the sim as a line, the measured points as
+    markers. A point the bench flagged floor_limited (VOUT ripple at the meter's floor) is only a
+    lower bound, so it is drawn hollow and named in the legend."""
+    ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
+    fl = run.floor_limited if len(run.floor_limited) else np.zeros(len(run.x), dtype=bool)
+    marker = {"ms": 3.2, "mew": 0.5, "zorder": 3}
+    ax.semilogx(
+        run.x[~fl], run.vout[~fl], "o", color=MEASURED_COLOR, mec="white", label=spec.measured_label, **marker
+    )
+    if fl.any():
+        ax.semilogx(
+            run.x[fl],
+            run.vout[fl],
+            "o",
+            mfc="white",
+            mec=MEASURED_COLOR,
+            mew=0.9,
+            ms=3.2,
+            zorder=3,
+            label=f"{spec.measured_label}, at the meter floor (a lower bound)",
+        )
+    ax.set_xlabel(X_LABELS[spec.kind])
+    ax.set_ylabel(PSRR_LABEL)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+    ax.grid(True, which="major")
+    ax.legend(loc="best")
+
+
 def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float] | None) -> None:
+    if spec.kind == "psrr":
+        _draw_psrr(ax, spec, sim, run)
+        return
     scale = 1e3 if spec.kind == "load-reg" else 1.0  # A -> mA on the axis
     sx, sy, mx, my = sim.x * scale, sim.y, run.x * scale, run.vout
     if xlim is not None:
@@ -935,6 +1083,206 @@ def save(fig, spec: FigureSpec, out_dir: Path) -> list[Path]:
     return [pdf, png]
 
 
+# --- Summary table ------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Value:
+    """One number of the summary table, in the row's unit. bound: "" for a value, ">=" when the
+    measurement is only a lower bound (PSRR at the meter's floor), ">" / "<" when the event isn't
+    in the data and the number is the limit the data does give; number None: not available."""
+
+    number: float | None
+    bound: Literal["", ">=", ">", "<"] = ""
+
+    def text(self, fmt: str) -> str:
+        if self.number is None:
+            return "n/a"
+        sign = {"": "", ">=": "≥ ", ">": "> ", "<": "< "}[self.bound]
+        return sign + fmt.format(self.number).replace("-", "\u2212")
+
+
+@dataclass(frozen=True)
+class Metric:
+    """A summary row: what, unit, number format, then the sim's and the measured value."""
+
+    label: str
+    unit: str
+    fmt: str
+    sim: Value
+    measured: Value
+
+
+def crossing(t: np.ndarray, y: np.ndarray, level: float, rising: bool) -> float | None:
+    """The first t where y reaches level (from below when rising, from above when falling), linearly
+    interpolated between the two samples around it; t[0] if y is already there; None if never."""
+    hit = (y >= level) if rising else (y <= level)
+    if not hit.any():
+        return None
+    i = int(np.argmax(hit))
+    if i == 0:
+        return float(t[0])
+    return float(t[i - 1] + (level - y[i - 1]) * (t[i] - t[i - 1]) / (y[i] - y[i - 1]))
+
+
+def _edge_time(t: np.ndarray, y: np.ndarray, level: float, rising: bool) -> Value:
+    """Time (ms) from t = 0 to y crossing level, or a "> end of data" bound if it never does."""
+    after = t >= 0
+    hit = crossing(t[after], y[after], level, rising)
+    return Value(hit * 1e3) if hit is not None else Value(float(t[-1]) * 1e3, ">")
+
+
+def enable_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Start-up (EN edge to VOUT at 99 % of its enabled level) and shutdown (EN edge to VOUT at 10 %)
+    times in ms, and the enabled VOUT, by the same rule on both sides. t = 0 is sim_edges in the sim
+    and the bench's EN trigger in the run. The enabled level: the sim's VOUT just before its EN-off
+    edge, the measured mean before the EN-off trigger (longest capture)."""
+    assert spec.sim_edges is not None
+    t_on, t_off = spec.sim_edges
+    v_on_sim = float(sim.y[sim.x <= t_off][-1])
+    rt, rv = run.edges["rising"][-1]
+    ft, fv = run.edges["falling"][-1]
+    if not np.any(ft < 0):
+        raise ReportInputError(f"{spec.name}: the measured EN-off capture has no samples before the edge")
+    v_on_meas = float(np.mean(fv[ft < 0]))
+    return [
+        Metric(
+            "Start-up time (EN to 99 % VOUT)",
+            "ms",
+            "{:.2f}",
+            _edge_time(sim.x - t_on, sim.y, 0.99 * v_on_sim, rising=True),
+            _edge_time(rt, rv, 0.99 * v_on_meas, rising=True),
+        ),
+        Metric(
+            "Shutdown time (EN to 10 % VOUT)",
+            "ms",
+            "{:.2f}",
+            _edge_time(sim.x - t_off, sim.y, 0.10 * v_on_sim, rising=False),
+            _edge_time(ft, fv, 0.10 * v_on_meas, rising=False),
+        ),
+        Metric("VOUT, enabled", "V", "{:.3f}", Value(v_on_sim), Value(v_on_meas)),
+    ]
+
+
+DROPOUT_VIN_V = 1.8  # VOUT at this VIN is the regulated level the dropout is measured from
+
+
+def dropout(vin: np.ndarray, vout: np.ndarray) -> Value:
+    """Dropout voltage (mV): going down from VIN = 1.8 V, the first VIN where VOUT is 1 % below its
+    value at 1.8 V; dropout = that VIN minus VOUT there (interpolated between the two sweep points
+    around it). If the sweep never gets there, an upper bound: its lowest VIN minus 99 % VOUT."""
+    if not vin.min() <= DROPOUT_VIN_V <= vin.max():
+        raise ReportInputError(f"dropout: the sweep ({vin.min():g} to {vin.max():g} V) doesn't include 1.8 V")
+    target = 0.99 * float(np.interp(DROPOUT_VIN_V, vin, vout))
+    below = vin <= DROPOUT_VIN_V
+    x, y = vin[below][::-1], vout[below][::-1]  # from 1.8 V down
+    vd = crossing(-x, y, target, rising=False)  # -x increases as VIN goes down
+    if vd is None:
+        return Value((float(x[-1]) - target) * 1e3, "<")
+    return Value((-vd - target) * 1e3)
+
+
+def line_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Dropout (mV) of the sim and the measured sweep, at the run's load."""
+    load = run.summary.get("i_load_a")
+    at = f" @ {load * 1e3:.0f} mA" if isinstance(load, int | float) else ""
+    return [
+        Metric(f"Dropout{at} (VOUT 1 % low)", "mV", "{:.0f}", dropout(sim.x, sim.y), dropout(run.x, run.vout))
+    ]
+
+
+def psrr_at(freq: np.ndarray, db: np.ndarray, f: float, floor: np.ndarray | None = None) -> Value:
+    """PSRR (dB) at f, interpolated linearly in log f between the two points around it; None outside
+    the data. A lower bound (">=") if either of those points is at the meter's floor."""
+    if not freq.min() <= f <= freq.max():
+        return Value(None)
+    value = float(np.interp(math.log10(f), np.log10(freq), db))
+    if floor is not None and len(floor):
+        i = int(np.searchsorted(freq, f))
+        near = floor[max(i - 1, 0) : i + 1] if freq[min(i, len(freq) - 1)] != f else floor[i : i + 1]
+        if near.any():
+            return Value(value, ">=")
+    return Value(value)
+
+
+def psrr_metrics(sim: SimCurve, run: MeasuredRun, freqs: list[float]) -> list[Metric]:
+    """PSRR (dB) of the sim and the measured run at each frequency in freqs (Hz)."""
+    out = []
+    for f in freqs:
+        name = f"{f / 1e6:g} MHz" if f >= 1e6 else f"{f / 1e3:g} kHz" if f >= 1e3 else f"{f:g} Hz"
+        out.append(
+            Metric(
+                f"PSRR @ {name}",
+                "dB",
+                "{:.1f}",
+                psrr_at(sim.x, sim.y, f),
+                psrr_at(run.x, run.vout, f, run.floor_limited),
+            )
+        )
+    return out
+
+
+def summary_metrics(
+    summary: SummarySpec, loaded: dict[str, tuple[FigureSpec, SimCurve, MeasuredRun]]
+) -> list[Metric]:
+    """Every row of the summary table, from the figures it names (already read and checked)."""
+    rows: list[Metric] = []
+    if summary.enable is not None:
+        rows += enable_metrics(*loaded[summary.enable])
+    if summary.line_reg is not None:
+        rows += line_reg_metrics(*loaded[summary.line_reg][1:])
+    if summary.psrr is not None:
+        rows += psrr_metrics(*loaded[summary.psrr][1:], summary.psrr_freqs_hz)
+    return rows
+
+
+def _tex(label: str) -> str:
+    """'VOUT' and 'VIN' as subscripted math for the drawn table (the CSV keeps plain text)."""
+    return label.replace("VOUT", r"$V_{OUT}$").replace("VIN", r"$V_{IN}$")
+
+
+def save_summary(summary: SummarySpec, rows: list[Metric], sources: str, out_dir: Path) -> list[Path]:
+    """<name>.csv (the numbers, plain text) and <name>.pdf / .png (the table in the report's style)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path_csv = out_dir / f"{summary.name}.csv"
+    with path_csv.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["metric", "unit", summary.sim_label, summary.measured_label])
+        for r in rows:
+            w.writerow([r.label, r.unit, r.sim.text(r.fmt), r.measured.text(r.fmt)])
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(WIDTH_IN, 0.3 + 0.24 * (len(rows) + 1)), layout="constrained")
+        ax.axis("off")
+        cells = [
+            [_tex(r.label), f"{r.sim.text(r.fmt)} {r.unit}", f"{r.measured.text(r.fmt)} {r.unit}"]
+            for r in rows
+        ]
+        table = ax.table(
+            cellText=cells,
+            colLabels=["", summary.sim_label, summary.measured_label],
+            colWidths=[0.5, 0.25, 0.25],
+            cellLoc="center",
+            loc="upper center",
+        )
+        table.auto_set_font_size(False)
+        table.set_fontsize(8)
+        for (r, c), cell in table.get_celld().items():
+            cell.set_edgecolor(GRID)
+            cell.set_linewidth(0.5)
+            cell.set_height(1 / (len(rows) + 1))
+            if c == 0:
+                cell.get_text().set_horizontalalignment("left")
+            if r == 0:
+                cell.set_text_props(weight="bold", color=[INK, SIM_COLOR, MEASURED_COLOR][c])
+        if summary.title:
+            fig.suptitle(summary.title, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
+        pdf, png = out_dir / f"{summary.name}.pdf", out_dir / f"{summary.name}.png"
+        fig.savefig(
+            pdf, metadata={"Title": summary.title or summary.name, "Subject": sources, "CreationDate": None}
+        )
+        fig.savefig(png, dpi=DPI, metadata={"Description": sources})
+    plt.close(fig)
+    return [path_csv, pdf, png]
+
+
 def sim_models(sim: SimCurve) -> frozenset[str] | None:
     """The model files and sections the sim's header records ('file.scs:section' each), or None."""
     value = sim.params.get("modelFiles")
@@ -970,9 +1318,14 @@ def model_report(loaded: list[tuple[FigureSpec, SimCurve]]) -> tuple[list[str], 
 
 
 def build(
-    specs: list[FigureSpec], out_dir: Path, *, same_models: bool = False
+    specs: list[FigureSpec],
+    out_dir: Path,
+    *,
+    same_models: bool = False,
+    summary: SummarySpec | None = None,
 ) -> tuple[list[Path], list[str]]:
-    """Read, check and draw every spec. All inputs are checked before any file is written.
+    """Read, check and draw every spec, then the summary table if given (its figures must be among
+    specs). All inputs are checked, and the table's numbers worked out, before any file is written.
 
     Returns the files written and the model-library report. same_models: refuse (nothing written)
     unless every sim records the same model library.
@@ -987,9 +1340,22 @@ def build(
         raise ReportInputError(
             "same_models: the sims don't all record the same model library\n" + "\n".join(report)
         )
+    rows: list[Metric] = []
+    if summary is not None:
+        by_name = {spec.name: (spec, sim, run) for spec, sim, run in loaded}
+        missing = sorted(set(summary.sources()) - set(by_name))
+        if missing:
+            raise ReportInputError(
+                f"[summary] needs figure(s) {', '.join(missing)}, which aren't being drawn"
+            )
+        rows = summary_metrics(summary, by_name)
     written = []
     for spec, sim, run in loaded:
         written += save(make_figure(spec, sim, run), spec, out_dir)
+    if summary is not None:
+        by_name = {spec.name: spec for spec, _, _ in loaded}
+        sources = "; ".join(f"{by_name[n].sim.name} vs {by_name[n].measured.name}" for n in summary.sources())
+        written += save_summary(summary, rows, sources, out_dir)
     return written, report
 
 
@@ -1005,19 +1371,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     try:
-        same_models = read_manifest(args.manifest).same_models
+        manifest = read_manifest(args.manifest)
+        same_models, summary = manifest.same_models, manifest.summary
         specs = load_manifest(args.manifest)
         if args.only:
-            # a 'both' figure's base name selects both of its figures
+            # a 'both' figure's base name selects both of its figures; the summary's name selects
+            # the table and the figures it reads
+            only = set(args.only)
+            if summary is not None and summary.name in only:
+                only |= set(summary.sources())
+            else:
+                summary = None
             base = {s.name.removesuffix(OWN_AXIS_SUFFIX) for s in specs}
-            unknown = sorted(set(args.only) - {s.name for s in specs} - base)
+            table = {summary.name} if summary is not None else set()
+            unknown = sorted(only - {s.name for s in specs} - base - table)
             if unknown:
                 raise ReportInputError(f"no figure named {', '.join(unknown)} in {args.manifest}")
-            specs = [
-                s for s in specs if s.name in args.only or s.name.removesuffix(OWN_AXIS_SUFFIX) in args.only
-            ]
+            specs = [s for s in specs if s.name in only or s.name.removesuffix(OWN_AXIS_SUFFIX) in only]
         out = args.out or args.manifest.resolve().parent / "figures"
-        written, report = build(specs, out, same_models=same_models)
+        written, report = build(specs, out, same_models=same_models, summary=summary)
     except ReportInputError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
