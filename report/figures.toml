@@ -37,7 +37,8 @@
 # [summary] (optional, at most one): a table of numbers worked out the same way on both sides,
 # written as figures/<name>.csv, .pdf and .png. Each key names a figure above:
 #   enable          an enable-startup figure: start-up / shutdown time, VOUT enabled
-#   line_reg        a line-reg figure: dropout (VIN - VOUT where VOUT is 1 % below its 1.8 V value)
+#   line_reg        a line-reg figure, or a list (one row each): dropout (VIN - VOUT where VOUT is 1 %
+#                   below its 1.8 V value). Line-reg figures mark the same point on each curve
 #   psrr            a psrr figure: PSRR at each of psrr_freqs_hz (default 100 Hz ... 1 MHz)
 #   name, title, sim_label, measured_label   as for a figure
 # `--only <summary name>` draws the table and the figures it reads.
@@ -64,6 +65,17 @@ kind = "line-reg"
 title = "Line regulation"
 sim = "../sim_results/line_reg_iload_0.001.csv"   # iload = 1 mA, from export_sims.ocn
 measured = "../char_results/20261117-181032_JAFWAK_line-reg"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+zoom_x = [1.7, 1.9]
+sim_axis = "both"
+
+[[figure]]
+name = "line_reg_20mA"
+kind = "line-reg"
+title = "Line regulation"
+sim = "../sim_results/line_reg_iload_0.02.csv"   # iload = 20 mA, from export_sims.ocn
+measured = "../char_results/20261117-175623_JAFWAK_line-reg"   # load code 22, 20.04 mA
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
@@ -128,5 +140,5 @@ title = "Simulation vs. measurement"
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
-line_reg = "line_reg_1mA"
+line_reg = ["line_reg_1mA", "line_reg_20mA"]   # dropout at each load
 # psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md
