@@ -127,6 +127,6 @@ name = "summary"
 title = "Simulation vs. measurement"
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
-enable = "enable_20261202"   # 10 µF C_OUT, as the sim
+enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
 line_reg = "line_reg_1mA"
 # psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md
