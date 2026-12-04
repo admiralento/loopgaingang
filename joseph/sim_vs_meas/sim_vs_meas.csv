@@ -1,0 +1,12 @@
+Metric,Unit,Simulation (schematic),Measured (lab)
+Start-up time (EN to 99 % VOUT),ms,4.09,13.08
+Shutdown time (EN to 10 % VOUT),ms,4.97,5.31
+"Input current, enabled (~5 mA load)",mA,5.30,5.73
+Inrush peak at start-up,mA,24.5,29.2
+Quiescent current @ 1.8 V,µA,32.3,31.6
+Dropout @ 1 mA (VOUT −1 %),mV,372,409
+PSRR @ 100 Hz,dB,27.7,26.8
+PSRR @ 10 kHz,dB,55.0,53.9
+PSRR @ 100 kHz,dB,52.2,59.0
+PSRR @ 1 MHz,dB,50.3,3.8
+VOUT (EN high),V,1.204,1.195
