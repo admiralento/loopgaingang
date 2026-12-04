@@ -86,6 +86,7 @@ kind = "enable-startup"
 title = "Enable (2026-12-02 run)"
 sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5, as this run); EN on at 0.5000025 s, off at 0.30005 s
 measured = "../char_results/20261202-193440_JAFWAK_enable-startup"   # Joseph's run, from origin/joseph (033e26c)
+# C_OUT = 10 µF on this run (per Alek, 2026-12-03); the 11-14 run (figure "enable") had a much smaller cap
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, 8 averages)"
 sim_edges = [0.5000025, 0.30005]
