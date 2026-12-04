@@ -484,14 +484,17 @@ The LDO stays unpowered. W2 feeds U4's input directly with a known 100 mV tone, 
   - VOUT not settled by the end of the capture (lengthen `--window-ms`; JAFWAK's default window is 10 ms, since 1 ms was too short)
   - VOUT still above 20 % of nominal at the end of a disable edge
   - INA or INB clipped at the edge of the 54621A's screen (VIN out of the zoomed window)
-  - no data from the 54621A. With no `[xscope]` configured, the command is refused before anything powers up.
-- **Saves:** `waveform_<edge>.csv` (AD2: t, VOUT, EN_IN) and `waveform_<edge>_iin.csv` (54621A: t, INA, INB, I_in).
+  - no data from the 54621A. With no `[xscope]` configured, the command is refused before anything powers up. Both are skipped with `--no-xscope` (below).
+- **EN-referenced startup / shutdown time** (`startup_s` / `shutdown_s` in `summary.json`, `en_time_s` in `data.csv`): from EN_IN crossing VIN / 2 (0.9 V at 1.8 V) to VOUT at 99 % of its final level (startup) or down to 10 % of its enabled level (shutdown), crossings interpolated. These are the definitions in `joseph/sim_vs_meas/`, so the numbers compare directly with the simulation there (on the 2026-12-02 run they reproduce its 13.08 ms and 5.31 ms). EN_IN is AD2 scope 2 on `board.enable_ldo_in`, a pin **not yet confirmed**, so these times carry that caveat. The 10 % / 90 % times above stay measured from the DIO edge.
+- **`--no-xscope` (VOUT timing only, added 2026-12-04, simulator only):** the 54621A isn't opened or wired (its three lines leave the wiring printout), and `[xscope]` may be disabled. The input current is recorded as `"input_current": "not measured (--no-xscope)"` in `summary.json`, not as a setup issue, so a run with good VOUT edges is valid. No `waveform_<edge>_iin.csv` is written, and the plot's I_in row says it wasn't measured. Without the flag, a missing 54621A still makes the run `_INVALID`.
+- **Saves:** `waveform_<edge>.csv` (AD2: t, VOUT, EN_IN) and `waveform_<edge>_iin.csv` (54621A: t, INA, INB, I_in; not with `--no-xscope`).
 - **Load:** `startup.load_code = 5` on JAFWAK (4.6 mA, B0 + B2), so there is a turn-on current to see. The load bank needs J10 "LOAD" and DIO 0-4 (no VS_BUFF). `--load 0` runs unloaded.
 - **Supply limit:** enable-startup runs on `psu.current_limit` (10 mA on JAFWAK); 4.6 mA plus the LDO's own current stays under it. The inrush charging the output capacitors can be far above that, so the supply may limit the startup; VIN sagging then shows up as INA / INB clipping.
 - **Options:**
   - `--avg`
-  - `--window-ms`
+  - `--window-ms` (20 with 10 µF on VOUT: on 2026-12-02 VOUT reached 99 % at ~13 ms)
   - `--load`
+  - `--no-xscope`
 - **Config:** `[startup]`, `[enable]`.
 - **First hardware run:** check the AD2's digital trigger, the 54621A's Ext Trig on EN_AIN, and the EN_IN probe point.
 

@@ -89,7 +89,8 @@ uv run ldo-bench enable-current                          # --fstart 10 --fstop 1
 uv run ldo-bench temp                                    # cold run (ice): --minutes 30 --interval 2 (Ctrl-C ends it, data kept)
 uv run ldo-bench temp --heater                           # hot run: heater on PSU OUT2, 1 C/min to 60 C and back (~80 min)
 uv run ldo-bench temp-curve results/temp/<cold run> results/temp/<hot run>   # curve.csv in a new folder
-uv run ldo-bench enable-startup                          # --window-ms 10 --load 2 (needs the 54621A)
+uv run ldo-bench enable-startup                          # --window-ms 20 --load 2 (needs the 54621A)
+uv run ldo-bench enable-startup --no-xscope --window-ms 20   # VOUT startup / shutdown times only, AD2 alone
 uv run ldo-bench load-reg --vref ext                     # JP2 removed: PSU OUT2 on VREF_IN
 uv run ldo-bench load-reg --enable dio                   # EN driven from the AD2, not tied on
 uv run ldo-bench compare results/load-reg/<bgr run> results/load-reg/<extref run>
@@ -175,6 +176,7 @@ Each run writes a folder under `results/<test>/`, e.g. `results/load-tran/202611
 | HP 8591E: `ID?` / `REV?` / `SER?` (2026-11-20) | yes, over the UsbGpib adapter |
 | `psrr --meter sa` (8591E on VOUT through U4, added 2026-11-20) | ran 2026-11-20, invalid (in-run path gain); with `sa-path-cal`'s curve: ran 2026-11-20 (1 mA) and 2026-12-03 (20 mA, invalid: W1 capped at `dut.vin_max` left 2–3 mV for the sine); see bench-log |
 | `sa-path-cal` (added 2026-11-20) | simulator only |
+| `enable-startup --no-xscope` and the EN-referenced startup / shutdown times (added 2026-12-04) | simulator only; the timing code reproduces `joseph/sim_vs_meas`'s 13.08 / 5.31 ms on the 2026-12-02 waveforms |
 | `sa-check`, the 8591E driver's other commands (added 2026-11-20) | yes (2026-11-20): every command accepted; calibrator −20.52 dBm at 300.003 MHz (−0.52 dB) |
 | `vref-line`, `temp`, `enable-sine --shape square`, `--enable dio` (added 2026-11-13) | simulator only |
 | `temp`: VS_BUFF from PSU OUT2 instead of a separate supply (added 2026-11-21) | simulator only; JAFWAK now uses `vs_buff_source = "external"` |

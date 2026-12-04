@@ -236,7 +236,8 @@ class XScopeConfig(_Instrument):
 
     load-tran and line-tran use it as an optional cross-check: if it can't be opened the run goes ahead
     with the AD2 alone (--no-xscope skips it for one run). enable-startup reads the input current with
-    it (INA - INB, triggered on EN_AIN via Ext Trig; settings in [startup]); without it that run is invalid.
+    it (INA - INB, triggered on EN_AIN via Ext Trig; settings in [startup]); without it that run is invalid,
+    unless it is run with --no-xscope (VOUT timing only, the input current recorded as not measured).
     """
 
     enabled: bool = Field(True, description="false = don't use the cross-check scope")
