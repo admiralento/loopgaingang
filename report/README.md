@@ -6,7 +6,8 @@ Simulation (Cadence) and measurement (`ldo-bench` runs) on the same axes, for th
 report/
 ├── make_figures.py   reads figures.toml, checks every input, draws the figures
 ├── figures.toml      which sim CSV goes with which measured run, one [[figure]] each
-├── figures/          the output, committed: <name>.pdf (vector, for the report) and <name>.png (300 dpi)
+├── figures/          the output, committed: <name>.pdf (vector, for the report) and <name>.png (300 dpi),
+│                     and the summary table (summary.csv, .pdf, .png)
 ├── tests/            tests for make_figures.py (run in the gate, `uv run poe verify`)
 ├── cadence/          export_sims.ocn: writes those CSVs from maestro results (runs in Cadence, on the server)
 └── ruff.toml         the same lint / format rules as ldo_bench
@@ -19,6 +20,7 @@ From `ldo_bench/` (the script runs in that uv environment, so there's nothing el
 ```
 uv run poe report-figures                       # every figure in figures.toml
 uv run poe report-figures --only line_reg_1mA   # just one (repeatable)
+uv run poe report-figures --only summary        # the summary table and the figures it reads
 ```
 
 Regenerating with unchanged inputs gives byte-identical PDFs, so only real changes show in git.
@@ -36,13 +38,18 @@ Regenerating with unchanged inputs gives byte-identical PDFs, so only real chang
 4. **Export.** Set `exportListOnly = nil` and load it again. It writes `<exportOutDir>/<name>.csv`.
 5. **Copy the CSVs into `sim_results/`.** They're written to `~/sim_results/` on the server (`exportOutDir`). For example, from the laptop: `scp 'server:~/sim_results/*.csv' sim_results/`.
 
+Besides net names (`"/vout"`) and terminal currents (`"I:/V0/PLUS"`), a job's `signals` can hold:
+
+- **`"-I:/V0/PLUS"`:** minus that terminal current. A supply's terminal current is negative while it sources, so this is the input current as a positive number, which is what the enable input-current figure compares with the bench's `iin_a`.
+- **`"PSRR:/vcc:/vout"`** (an `'ac` job): `dB20(v("/vcc") / v("/vout"))`, the PSRR in dB, against frequency in Hz. That's what the `psrr` kind plots.
+
 Each CSV has an X and a Y column per signal, the same layout as Cadence's own "Export CSV". `make_figures.py` plots the figure's `sim_signal` (`/vout` by default), so extra signals in the file don't change the figure.
 
 The script writes every time point Spectre saved, at full precision, and doesn't resample. A smoother curve needs a finer `maxstep` or strobe period in the simulation itself.
 
 **Model libraries:** the script reads each run's netlist (`<psf>/../netlist/input.scs`) and writes its model includes into the CSV header as `modelFiles=file.scs:section,...`, as maestro's own export does. List mode prints them under `models:`. If it finds none, it says so, and that CSV can't be checked.
 
-**Not verified:** Cadence isn't available here, so the script's list mode has run on your server but the export and the model reading haven't. If a function or path doesn't match your Virtuoso version, the error names it.
+**Not verified:** Cadence isn't available here, so the script's list mode has run on your server but the export and the model reading haven't. The `'ac` / `PSRR:` and `-I:` forms haven't been run in Virtuoso at all. If a function or path doesn't match your Virtuoso version, the error names it.
 
 ## Same model library for every sim
 
@@ -68,6 +75,45 @@ To get one library across the board in Cadence, put the model files in one place
 2. **Pick the measured run** in `char_results/`. It must be valid: not `_INVALID`, `_SIM` or `_PARTIAL`, and `"valid": true` in `summary.json`.
 3. **Add a `[[figure]]` to `figures.toml`.** The keys are listed at the top of that file.
 4. **Run `uv run poe report-figures`,** then commit `figures/`.
+
+## PSRR, input current and the summary table
+
+- **PSRR** (`kind = "psrr"`): the sim's PSRR (dB) against frequency on a log axis, with the psrr run's `psrr_db` points. A point the bench flagged `floor_limited` (the VOUT ripple was at the meter's floor) is drawn hollow, since it's only a lower bound. The heading has the run's VIN, load and ripple amplitude; a sim whose header `iload` is more than 10 % from the run's load is refused, and so is a Y that can't be dB (over 200 in magnitude: a ratio exported by mistake).
+- **Input current on the enable edges** (`kind = "enable-startup"`, `measured_signal = "iin"`): the run's `waveform_<edge>_iin.csv` (`iin_a`, the drop across the 0.1 Ω sense resistor, as saved, not smoothed) against the sim's `-I:/V0/PLUS`, in mA, on one axis. The edge checks are the same as for VOUT.
+- **`[summary]`:** a table of single numbers from figures already in the manifest, each worked out by the same rule from the sim and from the run, written as `figures/<name>.csv` (plain text) and `.pdf` / `.png` (the same style as the figures):
+  - from an `enable` figure: start-up time (EN edge to VOUT at 99 % of its enabled level), shutdown time (EN edge to VOUT at 10 %) and the enabled VOUT. t = 0 is `sim_edges` in the sim and the bench's EN trigger in the run. The enabled level is the sim's VOUT just before its EN-off edge, and the measured mean before the EN-off trigger.
+  - from a `line_reg` figure: dropout. Going down from VIN = 1.8 V, the first VIN where VOUT is 1 % below its 1.8 V value; dropout = that VIN minus VOUT there.
+  - from a `psrr` figure: PSRR at each of `psrr_freqs_hz`, interpolated in log frequency.
+  - Nothing is made up. An edge that isn't in the capture is written as a bound ("> 4.50 ms"), and so is a sweep that stops before dropout ("< …"). A frequency outside the data is "n/a", and a PSRR next to a floor-limited point is "≥".
+
+### Still to export (PEX, TT)
+
+The committed sims are from Alek's maestro setup (PEX, TT). PSRR and the enable input current don't have a sim CSV yet. Their `exportJobs` lines are in `cadence/export_sims.ocn` (`psrr`, `en_iin`), commented out: set the history folder, export, copy to `sim_results/`, then add the figures and `psrr = "psrr"` in `[summary]`:
+
+```toml
+[[figure]]
+name = "psrr"
+kind = "psrr"
+title = "PSRR"
+sim = "../sim_results/psrr.csv"
+sim_signal = "PSRR:/vcc:/vout"
+measured = "../char_results/20261120-143925_JAFWAK_psrr"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+
+[[figure]]
+name = "enable_iin"
+kind = "enable-startup"
+title = "Enable, input current"
+sim = "../sim_results/en_iin.csv"
+sim_signal = "-I:/V0/PLUS"
+measured_signal = "iin"
+measured = "../char_results/20261202-193440_JAFWAK_enable-startup"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+sim_edges = [0.5000025, 0.30005]
+window_us = [-1500, 17500]
+```
 
 ## What it does to the data
 

@@ -228,7 +228,7 @@ uv run poe format         # format the code
 uv run poe report-figures # ../report/make_figures.py: the report's sim-vs-measured figures
 ```
 
-`report/` (at the repo root) isn't part of the package: it is a standalone script that reads saved runs and Cadence CSVs and draws the report figures (see [its README](../../report/README.md)). It uses this environment (matplotlib, numpy, pydantic; no extra dependency), imports nothing from `ldo_bench`, and its lint, format and tests run in the tasks above.
+`report/` (at the repo root) isn't part of the package: it is a standalone script that reads saved runs and Cadence CSVs and draws the report figures and a sim-vs-measured summary table (see [its README](../../report/README.md)). It uses this environment (matplotlib, numpy, pydantic; no extra dependency), imports nothing from `ldo_bench`, and its lint, format and tests run in the tasks above.
 
 The tasks are defined in `[tool.poe.tasks]` in `pyproject.toml` (poethepoet, a dev dependency, so nothing is installed on the host and it works the same on Windows).
 

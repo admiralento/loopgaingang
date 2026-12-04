@@ -172,7 +172,7 @@ def test_the_committed_manifest_is_valid_and_its_files_exist():
         ),
         ('[[figure]]\nname="a"\nkind="line-reg"\nsim="s"\nmeasured="m"\nzoom_x=[1.9,1.7]\n', "low < high"),
         ('[[figure]]\nname="a"\nkind="line-reg"\nsim="s"\nmeasured="m"\ncolour="red"\n', "colour"),
-        ('[[figure]]\nname="a"\nkind="psrr"\nsim="s"\nmeasured="m"\n', "kind"),
+        ('[[figure]]\nname="a"\nkind="bode"\nsim="s"\nmeasured="m"\n', "kind"),
         ('[[figure]]\nname="a b"\nkind="load-reg"\nsim="s"\nmeasured="m"\n', "name"),
         ('[[figure]]\nname="a"\nkind="load-reg"\nsim="s"\nmeasured="m"\n' * 2, "unique"),
         ("figure = [\n", "figures.toml"),
@@ -295,6 +295,9 @@ def test_the_committed_figures_build(tmp_path):
     """Every figure in figures.toml builds from the files in the repo (as on a fresh clone)."""
     assert mf.main(["--out", str(tmp_path)]) == 0
     names = {s.name for s in mf.load_manifest(mf.DEFAULT_MANIFEST)}
+    summary = mf.read_manifest(mf.DEFAULT_MANIFEST).summary
+    if summary is not None:
+        names.add(summary.name)
     assert {f.stem for f in tmp_path.glob("*.pdf")} == names
 
 
@@ -363,7 +366,7 @@ def tspec(tmp_path: Path, kind: str = "load-tran", **kw) -> mf.FigureSpec:
 
 
 def _load(s):
-    sim, run = mf.read_sim_csv(s.sim), mf.read_run_for(s)
+    sim, run = mf.read_sim_for(s), mf.read_run_for(s)
     mf.check_pair(s, sim, run)
     return sim, run
 
@@ -963,3 +966,311 @@ def test_every_own_axis_figure_has_a_shared_twin_with_the_same_settings():
         assert shared is not None and shared.sim_axis == "shared", s.name
         skip = {"name", "sim_axis", "vout_range"}
         assert s.model_dump(exclude=skip) == shared.model_dump(exclude=skip), s.name
+
+
+# --- PSRR ----------------------------------------------------------------------------------------
+PSRR_SIM = (
+    '"PSRR:/vcc:/vout (iload=0.001,modelFiles=tsmc180.scs:TT) X",'
+    '"PSRR:/vcc:/vout (iload=0.001,modelFiles=tsmc180.scs:TT) Y"\n'
+    "10,26.6\n100,27.7\n1000,40.1\n10000,55.0\n100000,52.2\n1000000,50.3\n"
+)
+
+
+def psrr_run(tmp_path: Path, rows: list[tuple] | None = None, i_load: float = 0.001) -> Path:
+    """A saved psrr run: data.csv with frequency_hz, psrr_db, floor_limited (as the bench writes them)."""
+    folder = tmp_path / "20261120-143925_JAFWAK_psrr"
+    folder.mkdir()
+    (folder / "meta.json").write_text(json.dumps({"test": "psrr", "sim": False}))
+    summary = {"valid": True, "issues": [], "vin_dc_v": 1.8, "i_load_a": i_load, "amplitude_v": 0.05}
+    (folder / "summary.json").write_text(json.dumps(summary))
+    rows = rows or [
+        (1000.0, 41.0, "False"),
+        (100.0, 26.8, "False"),
+        (1e5, 59.0, "True"),
+        (1e4, 53.9, "False"),
+    ]
+    lines = ["frequency_hz,psrr_db,floor_limited,valid"] + [f"{f},{d},{fl},True" for f, d, fl in rows]
+    (folder / "data.csv").write_text("\n".join(lines) + "\n")
+    return folder
+
+
+def psrr_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    fields = {
+        "name": "psrr",
+        "kind": "psrr",
+        "title": "PSRR",
+        "sim": sim_csv(tmp_path, PSRR_SIM, "psrr.csv"),
+        "sim_signal": "PSRR:/vcc:/vout",
+        "measured": psrr_run(tmp_path),
+    } | kw
+    return mf.FigureSpec(**fields)
+
+
+def test_psrr_run_is_read_sorted_with_its_floor_flags(tmp_path):
+    run = mf.read_run(psrr_run(tmp_path), "psrr")
+    assert run.x.tolist() == [100.0, 1000.0, 1e4, 1e5]
+    assert run.vout.tolist() == [26.8, 41.0, 53.9, 59.0]  # psrr_db, each with its frequency
+    assert run.floor_limited.tolist() == [False, False, False, True]
+
+
+def test_psrr_run_with_an_unreadable_floor_flag_is_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match="floor_limited"):
+        mf.read_run(psrr_run(tmp_path, rows=[(100.0, 26.8, ""), (1e3, 41.0, "False")]), "psrr")
+
+
+def test_psrr_figure_is_log_frequency_with_floor_points_hollow(tmp_path):
+    s = psrr_spec(tmp_path)
+    sim, run = _load(s)
+    fig = mf.make_figure(s, sim, run)
+    (ax,) = fig.axes
+    assert ax.get_xscale() == "log" and ax.get_ylabel() == "PSRR (dB)"
+    lines = {line.get_label(): line for line in ax.get_lines()}
+    assert lines["Simulation"].get_ydata().tolist() == sim.y.tolist()  # plotted as exported
+    solid, hollow = lines["Measured"], lines["Measured, at the meter floor (a lower bound)"]
+    assert solid.get_xdata().tolist() == [100.0, 1000.0, 1e4] and hollow.get_xdata().tolist() == [1e5]
+    assert hollow.get_markerfacecolor() == "white"
+    assert "50 mV ripple" in fig.get_suptitle() and "1.0 mA" in fig.get_suptitle()
+
+
+def test_psrr_sim_that_isnt_in_db_is_refused(tmp_path):
+    ratio = PSRR_SIM.replace("55.0", "562.3")  # |vcc/vout|, not dB20 of it
+    with pytest.raises(mf.ReportInputError, match="PSRR in dB"):
+        _load(psrr_spec(tmp_path, sim=sim_csv(tmp_path, ratio, "ratio.csv")))
+
+
+def test_psrr_sim_at_another_load_is_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match="the sim is at 1 mA"):
+        (tmp_path / "other").mkdir()
+        _load(psrr_spec(tmp_path, measured=psrr_run(tmp_path / "other", i_load=0.02)))
+
+
+@pytest.mark.parametrize("kw", [{"sim_axis": "own"}, {"sim_axis": "both"}, {"vout_range": (0, 70)}])
+def test_psrr_options_that_dont_apply_are_refused(tmp_path, kw):
+    with pytest.raises(ValueError, match="psrr"):
+        psrr_spec(tmp_path, **kw)
+
+
+# --- Input current on the enable edges -----------------------------------------------------------
+def iin_sim(tmp_path: Path) -> Path:
+    """The supply current (A) as export_sims.ocn writes "-I:/V0/PLUS": EN off at 0.2 s, on at 0.3 s,
+    an inrush peak while VOUT charges, 5 mA with the load on."""
+    t = np.unique(np.r_[0.0, 0.1, np.linspace(0.2, 0.2001, 20), 0.25, np.linspace(0.3, 0.3001, 20), 0.4])
+    i = np.where((t > 0.2) & (t <= 0.3), 30e-6, 5e-3)
+    i[(t > 0.3) & (t < 0.30005)] = 25e-3
+    head = '"-I:/V0/PLUS (modelFiles=tsmc180.scs:TT) X","-I:/V0/PLUS (modelFiles=tsmc180.scs:TT) Y"'
+    rows = [head] + [f"{a!r},{b!r}" for a, b in zip(t.tolist(), i.tolist(), strict=True)]
+    return sim_csv(tmp_path, "\n".join(rows) + "\n", "en_iin.csv")
+
+
+def iin_run(tmp_path: Path) -> Path:
+    """An enable-startup run with its input-current captures, waveform_<edge>_iin.csv."""
+    folder = transient_run(tmp_path, "enable-startup")
+    t = np.linspace(-600e-6, 5000e-6, 561)
+    waves = {"rising": np.where(t < 0, 0.0, 5.5e-3), "falling": np.where(t < 0, 5.5e-3, 0.0)}
+    for edge, i in waves.items():
+        rows = ["t_s,ina_v,inb_v,iin_a"] + [
+            f"{a!r},1.8,1.8,{b!r}" for a, b in zip(t.tolist(), i.tolist(), strict=True)
+        ]
+        (folder / f"waveform_{edge}_iin.csv").write_text("\n".join(rows) + "\n")
+    return folder
+
+
+def iin_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    fields = {
+        "name": "en_iin",
+        "kind": "enable-startup",
+        "sim": iin_sim(tmp_path),
+        "sim_signal": "-I:/V0/PLUS",
+        "measured_signal": "iin",
+        "measured": iin_run(tmp_path),
+        "sim_edges": (0.3, 0.2),
+        "window_us": (-100, 1000),
+    } | kw
+    return mf.FigureSpec(**fields)
+
+
+def test_enable_input_current_is_read_from_the_iin_captures_and_drawn_in_ma(tmp_path):
+    s = iin_spec(tmp_path)
+    sim, run = _load(s)
+    t, i = run.edges["rising"][0]
+    assert len(t) == 561 and i.max() == pytest.approx(5.5e-3)  # iin_a, not vout_v
+    fig = mf.make_figure(s, sim, run)
+    a, _ = fig.axes
+    assert a.get_ylabel() == "$I_{IN}$ (mA)"
+    measured = next(line for line in a.get_lines() if line.get_label() == "Measured")
+    assert max(measured.get_ydata()) == pytest.approx(5.5)  # A -> mA, nothing else
+    simline = next(line for line in a.get_lines() if line.get_label() == "Simulation")
+    assert max(simline.get_ydata()) == pytest.approx(25.0)
+
+
+def test_enable_input_current_without_its_captures_is_refused(tmp_path):
+    s = iin_spec(tmp_path)
+    (s.measured / "waveform_falling_iin.csv").unlink()
+    with pytest.raises(mf.ReportInputError, match=r"waveform_falling_iin\.csv"):
+        mf.read_run_for(s)
+
+
+def test_enable_input_current_edges_swapped_are_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match=r"IIN .*(not the same state|swapped)|swapped"):
+        _load(iin_spec(tmp_path, sim_edges=(0.2, 0.3)))
+
+
+@pytest.mark.parametrize(
+    ("kw", "message"),
+    [({"sim_axis": "own"}, "shared axis"), ({"sim_axis": "both"}, "shared axis")],
+)
+def test_input_current_options_that_dont_apply_are_refused(tmp_path, kw, message):
+    with pytest.raises(ValueError, match=message):
+        iin_spec(tmp_path, **kw)
+
+
+def test_iin_is_for_enable_figures_only(tmp_path):
+    with pytest.raises(ValueError, match="enable-startup figures only"):
+        spec(tmp_path, measured_signal="iin")
+
+
+# --- Summary table -------------------------------------------------------------------------------
+def test_crossing_interpolates_between_the_samples_around_the_level():
+    t, y = np.array([0.0, 1.0, 2.0, 3.0]), np.array([0.0, 0.0, 1.0, 1.0])
+    assert mf.crossing(t, y, 0.25, rising=True) == pytest.approx(1.25)
+    assert mf.crossing(t, 1 - y, 0.25, rising=False) == pytest.approx(1.75)
+    assert mf.crossing(t, y, 2.0, rising=True) is None
+
+
+def _enable_pair():
+    """A sim and a run with known edge times: sim EN off at 0.2 s (VOUT to 10 % at +0.9 ms), on at
+    0.3 s (to 99 % at +3.96 ms); measured on: 99 % at 5.96 ms, off: 10 % at 1.8 ms."""
+    t = np.array([0.0, 0.1, 0.2, 0.201, 0.3, 0.302, 0.304, 0.4])
+    v = np.array([1.2, 1.2, 1.2, 0.0, 0.0, 0.6, 1.2, 1.2])
+    sim = mf.SimCurve("/vout", {}, t, v)
+    mt = np.linspace(-1e-3, 10e-3, 1101)
+    rising = 1.19 * np.clip((mt - 2e-3) / 4e-3, 0, 1)
+    falling = np.where(mt < 0, 1.19, 1.19 * np.clip(1 - mt / 2e-3, 0, 1))
+    run = mf.MeasuredRun(
+        Path("run"),
+        "enable-startup",
+        {},
+        np.array([]),
+        np.array([]),
+        edges={"rising": [(mt, rising)], "falling": [(mt, falling)]},
+    )
+    s = mf.FigureSpec(
+        name="en",
+        kind="enable-startup",
+        sim=Path("s.csv"),
+        measured=Path("run"),
+        sim_edges=(0.3, 0.2),
+        window_us=(-100, 1000),
+    )
+    return s, sim, run
+
+
+def test_enable_metrics_use_the_same_rule_on_both_sides():
+    s, sim, run = _enable_pair()
+    startup, shutdown, vout = mf.enable_metrics(s, sim, run)
+    assert startup.sim.number == pytest.approx(3.96) and startup.measured.number == pytest.approx(5.96)
+    assert shutdown.sim.number == pytest.approx(0.9) and shutdown.measured.number == pytest.approx(1.8)
+    assert vout.sim.number == pytest.approx(1.2) and vout.measured.number == pytest.approx(1.19)
+    assert startup.measured.bound == ""
+
+
+def test_a_start_up_longer_than_the_capture_is_a_bound_not_a_number():
+    s, sim, run = _enable_pair()
+    mt, mv = run.edges["rising"][0]
+    short = mt < 4e-3  # ends before VOUT reaches 99 %
+    run = mf.MeasuredRun(
+        run.folder,
+        run.test,
+        {},
+        run.x,
+        run.vout,
+        edges={"rising": [(mt[short], mv[short])], "falling": run.edges["falling"]},
+    )
+    startup = mf.enable_metrics(s, sim, run)[0]
+    assert startup.measured.bound == ">" and startup.measured.number == pytest.approx(mt[short][-1] * 1e3)
+    assert startup.measured.text("{:.2f}").startswith("> ")
+
+
+def test_dropout_is_vin_minus_vout_where_vout_is_1_percent_low():
+    vin = np.round(np.arange(1.20, 1.901, 0.05), 3)
+    vout = np.minimum(1.2, vin - 0.3)
+    d = mf.dropout(vin, vout)
+    assert d.bound == "" and d.number == pytest.approx(300.0)  # VIN 1.488 V, VOUT 1.188 V
+    high = vin >= 1.6  # the sweep stops before VOUT drops: only an upper bound
+    d = mf.dropout(vin[high], vout[high])
+    assert d.bound == "<" and d.number == pytest.approx((1.6 - 1.188) * 1e3)
+    with pytest.raises(mf.ReportInputError, match=r"1\.8 V"):
+        mf.dropout(vin[vin < 1.7], vout[vin < 1.7])
+
+
+def test_psrr_at_interpolates_in_log_frequency_and_keeps_floor_bounds():
+    f, db = np.array([100.0, 1e3, 1e4]), np.array([20.0, 40.0, 60.0])
+    floor = np.array([False, False, True])
+    assert mf.psrr_at(f, db, 10**2.5).number == pytest.approx(30.0)
+    assert mf.psrr_at(f, db, 1e3, floor) == mf.Value(40.0)  # an exact point, not at the floor
+    assert mf.psrr_at(f, db, 5e3, floor).bound == ">="  # between a real point and a floor one
+    assert mf.psrr_at(f, db, 1e6).number is None  # outside the data: nothing made up
+
+
+def _summary_manifest(tmp_path: Path, summary: str) -> Path:
+    line = sim_csv(tmp_path, LINE_SIM, "line.csv")
+    measured = run_folder(
+        tmp_path,
+        rows=[{"vin_v": v, "vout_v": min(1.2, v - 0.3)} for v in np.round(np.arange(1.2, 1.901, 0.05), 3)],
+    )
+    psrr = psrr_spec(tmp_path)
+    p = tmp_path / "figures.toml"
+    p.write_text(
+        f'[[figure]]\nname = "line"\nkind = "line-reg"\nsim = "{line.name}"\nmeasured = "{measured.name}"\n'
+        f'[[figure]]\nname = "psrr"\nkind = "psrr"\nsim = "{psrr.sim.name}"\nsim_signal = "PSRR:/vcc:/vout"\n'
+        f'measured = "{psrr.measured.name}"\n' + summary
+    )
+    return p
+
+
+def test_main_writes_the_summary_table(tmp_path):
+    p = _summary_manifest(
+        tmp_path, '[summary]\nline_reg = "line"\npsrr = "psrr"\npsrr_freqs_hz = [1e4, 1e5, 1e7]\n'
+    )
+    assert mf.main(["--manifest", str(p)]) == 0
+    out = tmp_path / "figures"
+    assert {"summary.csv", "summary.pdf", "summary.png"} <= {f.name for f in out.iterdir()}
+    with (out / "summary.csv").open(encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0] == ["metric", "unit", "Simulation", "Measured"]
+    by = {r[0]: r[2:] for r in rows[1:]}
+    assert by["PSRR @ 10 kHz"] == ["55.0", "53.9"]
+    assert by["PSRR @ 100 kHz"] == ["52.2", "≥ 59.0"]  # measured at the floor: a lower bound
+    assert by["PSRR @ 10 MHz"] == ["n/a", "n/a"]  # past both sweeps
+    assert by["Dropout @ 1 mA (VOUT 1 % low)"][1] == "300"
+
+
+def test_only_the_summary_draws_it_and_the_figures_it_reads(tmp_path):
+    p = _summary_manifest(tmp_path, '[summary]\npsrr = "psrr"\n')
+    assert mf.main(["--manifest", str(p), "--only", "summary"]) == 0
+    assert {f.stem for f in (tmp_path / "figures").glob("*.pdf")} == {"summary", "psrr"}
+    assert mf.main(["--manifest", str(p), "--only", "line", "--out", str(tmp_path / "b")]) == 0
+    assert {f.stem for f in (tmp_path / "b").glob("*.pdf")} == {"line"}  # not asked for: no table
+
+
+@pytest.mark.parametrize(
+    ("summary", "message"),
+    [
+        ('[summary]\npsrr = "nope"\n', "isn't in the manifest"),
+        ('[summary]\nenable = "line"\n', "enable-startup figure"),
+        ("[summary]\n", "at least one"),
+        ('[summary]\nname = "line"\nline_reg = "line"\n', "also a figure's name"),
+        ('[summary]\npsrr = "psrr"\npsrr_freqs_hz = [0]\n', "> 0 Hz"),
+    ],
+)
+def test_bad_summary_is_refused(tmp_path, capsys, summary, message):
+    p = _summary_manifest(tmp_path, summary)
+    assert mf.main(["--manifest", str(p)]) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_export_script_writes_the_signal_forms_the_new_figures_read():
+    """psrr reads "PSRR:<in>:<out>" (dB20 of in / out) and the input-current figure "-I:<terminal>"."""
+    ocn = (Path(mf.HERE) / "cadence" / "export_sims.ocn").read_text()
+    assert 'rexMatchp("^PSRR:" signal)' in ocn and "dB20(v(car(parts)) / v(cadr(parts)))" in ocn
+    assert 'rexMatchp("^-I:" signal)' in ocn

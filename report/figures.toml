@@ -27,6 +27,21 @@
 #                   the mean difference over the panel's measured points), printed on each panel;
 #                   both axes absolute. "both": the shared figure and a <name>_own_axis copy
 #
+#   measured_signal "vout" (default), "vref" (temp-curve: the DMM at TP3) or "iin" (enable-startup:
+#                   the input current from waveform_<edge>_iin.csv, drawn in mA; sim_axis "shared")
+#
+# kind = "psrr": sim is a frequency sweep (X in Hz, Y = PSRR in dB, e.g. the "PSRR:/vcc:/vout"
+# signal export_sims.ocn writes); measured is a psrr run (data.csv frequency_hz, psrr_db). Points
+# the bench flagged floor_limited are drawn hollow: they are lower bounds. sim_axis "shared" only.
+#
+# [summary] (optional, at most one): a table of numbers worked out the same way on both sides,
+# written as figures/<name>.csv, .pdf and .png. Each key names a figure above:
+#   enable          an enable-startup figure: start-up / shutdown time, VOUT enabled
+#   line_reg        a line-reg figure: dropout (VIN - VOUT where VOUT is 1 % below its 1.8 V value)
+#   psrr            a psrr figure: PSRR at each of psrr_freqs_hz (default 100 Hz ... 1 MHz)
+#   name, title, sim_label, measured_label   as for a figure
+# `--only <summary name>` draws the table and the figures it reads.
+#
 # same_models (top of the file): true refuses to draw unless every sim's header records the same
 # model library. Every run prints which library each sim used either way.
 
@@ -119,3 +134,12 @@ sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK, DMM at TP3; TMP235 temperature)"
 zoom_x = [10, 65]              # the measured range, 13 to 60 °C
 sim_axis = "both"
+
+[summary]
+name = "summary"
+title = "Simulation vs. measurement"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+enable = "enable_20261202"   # 10 µF C_OUT, as the sim
+line_reg = "line_reg_1mA"
+# psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md
