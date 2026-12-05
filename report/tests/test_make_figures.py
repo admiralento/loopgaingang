@@ -1352,3 +1352,155 @@ def test_summary_takes_one_or_several_line_reg_figures(tmp_path):
     with (tmp_path / "b" / "figures" / "summary.csv").open(encoding="utf-8") as fh:
         rows = [r for r in csv.reader(fh) if r[0].startswith("Dropout")]
     assert len(rows) == 2  # one row per line-reg figure, in the order given
+
+
+# --- enable-sine: comparator thresholds, sim vs bench -----------------------------------------
+SINE_F = 1e3
+
+
+def _schmitt_wave(t, vt_hi=0.80, vt_lo=0.79, chatter=0, vdd=1.8):
+    """EN_AIN: a 0-1.8 V sine starting at 0 V; EN_OUT: a Schmitt output, with `chatter` extra
+    output toggles (pairs) right after each falling switch."""
+    ain = 0.9 - 0.9 * np.cos(2 * np.pi * SINE_F * t)
+    out, state = np.zeros_like(t), False
+    for k, a in enumerate(ain):
+        if not state and a >= vt_hi:
+            state = True
+        elif state and a <= vt_lo:
+            state = False
+        out[k] = vdd if state else 0.0
+    if chatter:
+        falls = np.nonzero(np.diff(out) < 0)[0]
+        for f in falls:
+            for j in range(chatter):
+                out[f + 3 + 4 * j : f + 5 + 4 * j] = vdd  # brief highs: a rise and a fall each
+    return ain, out
+
+
+def _sine_sim(tmp_path: Path, chatter=0, name="sine.csv", **kw) -> Path:
+    t = np.linspace(0, 3e-3, 300001)
+    ain, out = _schmitt_wave(t, chatter=chatter, **kw)
+    head = '"/en_analog (modelFiles=tsmc180.scs:TT) X","/en_analog (modelFiles=tsmc180.scs:TT) Y",'
+    head += '"/en (modelFiles=tsmc180.scs:TT) X","/en (modelFiles=tsmc180.scs:TT) Y"'
+    rows = "\n".join(f"{a:.9g},{b:.9g},{a:.9g},{c:.9g}" for a, b, c in zip(t, ain, out, strict=True))
+    return sim_csv(tmp_path, head + "\n" + rows + "\n", name)
+
+
+def _sine_run(
+    tmp_path: Path,
+    *,
+    shape="sine",
+    output="en_out",
+    vt=(0.845, 0.831),
+    summary_vt=None,
+    frequency=SINE_F,
+    name="20261204-115118_JAFWAK_enable-sine",
+) -> Path:
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "meta.json").write_text(json.dumps({"test": "enable-sine", "sim": False}))
+    fs = 2.0408e6
+    t = -0.389e-3 + np.arange(8192) / fs
+    ain, out = _schmitt_wave(t, vt_hi=vt[0], vt_lo=vt[1])
+    sv = summary_vt or vt
+    summary = {
+        "valid": True,
+        "issues": [],
+        "vin": 1.8,
+        "shape": shape,
+        "output": output,
+        "frequency": frequency,
+        "sample_rate": fs,
+        "vt_rise": {"mean": sv[0], "std": 0.001},
+        "vt_fall": {"mean": sv[1], "std": 0.001},
+    }
+    (folder / "summary.json").write_text(json.dumps(summary))
+    lines = ["t_s,en_ain_v,en_out_v"] + [
+        f"{a:.9g},{b:.9g},{c:.9g}" for a, b, c in zip(t, ain, out, strict=True)
+    ]
+    (folder / "waveform.csv").write_text("\n".join(lines) + "\n")
+    return folder
+
+
+def _sine_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    fields = {"name": "en_sine", "kind": "enable-sine", "title": "Enable comparator"}
+    fields |= {"sim_signal": "/en", "sim_input": "/en_analog"} | kw
+    if "sim" not in fields:
+        fields["sim"] = _sine_sim(tmp_path)
+    if "measured" not in fields:
+        fields["measured"] = _sine_run(tmp_path)
+    return mf.FigureSpec(**fields)
+
+
+def test_sine_thresholds_take_the_first_crossing_and_count_chatter():
+    t = np.linspace(0, 3e-3, 300001)
+    ain, out = _schmitt_wave(t, chatter=3)
+    th = mf.sine_thresholds(t, ain, out)
+    assert th.vt_rise == pytest.approx(0.80, abs=1e-3)
+    assert th.vt_fall == pytest.approx(0.79, abs=1e-3)  # the first fall, not the chatter's median
+    assert th.hysteresis == pytest.approx(0.01, abs=2e-3)
+    assert th.chatter == pytest.approx(3.0)  # extra toggles per falling edge, averaged over all edges / 2
+    assert th.n_rise >= 2 and th.n_fall >= 2
+
+
+def test_sine_thresholds_agree_with_the_bench_rule_without_chatter():
+    from ldo_bench.analysis import schmitt_analysis
+
+    fs = 2.0408e6
+    t = np.arange(8192) / fs
+    ain, out = _schmitt_wave(t, vt_hi=0.845, vt_lo=0.831)
+    bench = schmitt_analysis(ain, out, fs, SINE_F)
+    th = mf.sine_thresholds(t, ain, out)
+    assert th.chatter == 0
+    assert th.vt_rise == pytest.approx(bench.vt_rise, abs=1e-3)
+    assert th.vt_fall == pytest.approx(bench.vt_fall, abs=1e-3)
+
+
+def test_enable_sine_figure_plots_the_data_as_it_is(tmp_path):
+    s = _sine_spec(tmp_path)
+    sim, run = mf.read_sim_for(s), mf.read_run_for(s)
+    mf.check_pair(s, sim, run)
+    fig = mf.make_figure(s, sim, run)
+    _time_ax, loop_ax = fig.axes[:2]
+    ys = [
+        np.asarray(line.get_ydata()) for line in loop_ax.get_lines() if not line.get_label().startswith("_")
+    ]
+    assert any(np.array_equal(y, sim.y) for y in ys)  # EN_OUT unaltered on the transfer curve
+    assert any(np.array_equal(y, run.vout) for y in ys)
+    lo, hi = loop_ax.get_xlim()
+    assert lo < 0.79 < 0.845 < hi and hi - lo < 0.5  # zoomed on the thresholds
+    assert "1 kHz" in fig.get_suptitle()
+
+
+@pytest.mark.parametrize(
+    ("run_kw", "message"),
+    [
+        ({"shape": "square"}, "square"),
+        ({"output": "vout"}, "EN_OUT"),
+        ({"summary_vt": (0.900, 0.831)}, "summary.json"),
+        ({"frequency": 2e3}, "kHz"),
+    ],
+)
+def test_enable_sine_pairs_that_dont_match_are_refused(tmp_path, run_kw, message):
+    s = _sine_spec(tmp_path, measured=_sine_run(tmp_path, **run_kw))
+    with pytest.raises(mf.ReportInputError, match=message):
+        mf.check_pair(s, mf.read_sim_for(s), mf.read_run_for(s))
+
+
+def test_enable_sine_needs_its_input_signal(tmp_path):
+    with pytest.raises(ValueError, match="sim_input"):
+        _sine_spec(tmp_path, sim_input=None)
+    with pytest.raises(ValueError, match="sim_input"):
+        spec(tmp_path, sim_input="/en_analog")  # only enable-sine has one
+
+
+def test_summary_gives_the_thresholds_and_the_chatter(tmp_path):
+    s = _sine_spec(tmp_path, sim=_sine_sim(tmp_path, chatter=2, name="chatter.csv"))
+    rows = {m.label: m for m in mf.enable_sine_metrics(s, mf.read_sim_for(s), mf.read_run_for(s))}
+    vt_plus = next(m for k, m in rows.items() if k.startswith("Threshold rising"))
+    assert vt_plus.sim.number == pytest.approx(800, abs=1) and vt_plus.measured.number == pytest.approx(
+        845, abs=1
+    )
+    chatter = next(m for k, m in rows.items() if k.startswith("Output chatter"))
+    assert chatter.sim.number == pytest.approx(2.0)
+    assert chatter.measured.number == 0

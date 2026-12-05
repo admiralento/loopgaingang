@@ -2,8 +2,8 @@
 # Paths are relative to this file. Draw them with `uv run poe report-figures` (from ldo_bench/).
 #
 #   name            output file name: figures/<name>.pdf and .png
-#   kind            "load-reg", "line-reg", "temp-curve", "load-tran", "line-tran" or "enable-startup" (the
-#                   ldo-bench test the measured run is)
+#   kind            "load-reg", "line-reg", "temp-curve", "load-tran", "line-tran", "enable-startup" or
+#                   "enable-sine" (the ldo-bench test the measured run is)
 #   title           heading on the figure ("" for none); the test condition is added from the run
 #   sim             Cadence CSV export: an X and a Y column per signal ("<signal> (...) X", "... Y"),
 #                   by hand from the results browser or with cadence/export_sims.ocn
@@ -34,11 +34,19 @@
 # signal export_sims.ocn writes); measured is a psrr run (data.csv frequency_hz, psrr_db). Points
 # the bench flagged floor_limited are drawn hollow: they are lower bounds. sim_axis "shared" only.
 #
+# kind = "enable-sine": sim is a transient of the enable comparator under a sine; sim_signal is its
+# output (EN_OUT) and sim_input (required, this kind only) its input (EN_AIN). measured is an
+# enable-sine --shape sine run of EN_OUT (waveform.csv). Drawn: one input cycle, and EN_OUT against
+# EN_AIN around the thresholds. Thresholds, both sides: the input at the first output midpoint
+# crossing of each switch; further crossings within an eighth of a period are chatter. The sim's first
+# input cycle (start-up) is skipped. No sim_axis, vout_range or measured_signal.
+#
 # [summary] (optional, at most one): a table of numbers worked out the same way on both sides,
 # written as figures/<name>.csv, .pdf and .png. Each key names a figure above:
 #   enable          an enable-startup figure: start-up / shutdown time, VOUT enabled
 #   line_reg        a line-reg figure, or a list (one row each): dropout (VIN - VOUT where VOUT is 1 %
 #                   below its 1.8 V value). Line-reg figures mark the same point on each curve
+#   enable_sine     an enable-sine figure: VT+, VT-, hysteresis, EN_OUT chatter (extra edges per switch)
 #   psrr            a psrr figure: PSRR at each of psrr_freqs_hz (default 100 Hz ... 1 MHz)
 #   name, title, sim_label, measured_label   as for a figure
 # `--only <summary name>` draws the table and the figures it reads.
@@ -109,6 +117,17 @@ zoom_us = { rising = [-100, 7000], falling = [-100, 10000] }    # both ramps; th
 sim_axis = "both"
 
 [[figure]]
+name = "en_sine"
+kind = "enable-sine"
+title = "Enable comparator"
+sim = "../sim_results/en_tran_sine.csv"   # 1 kHz, 0-1.8 V sine on /en_analog; 10 ms
+sim_signal = "/en"                        # EN_OUT
+sim_input = "/en_analog"                  # EN_AIN
+measured = "../char_results/20261204-115118_JAFWAK_enable-sine"   # enable-sine --shape sine, copied from results/
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+
+[[figure]]
 name = "line_tran"
 kind = "line-tran"
 title = "Line transient"
@@ -140,5 +159,6 @@ title = "Simulation vs. measurement"
 sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
+enable_sine = "en_sine"   # comparator thresholds and EN_OUT chatter
 line_reg = ["line_reg_1mA", "line_reg_20mA"]   # dropout at each load
 # psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md

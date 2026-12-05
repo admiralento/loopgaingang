@@ -42,7 +42,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
-Kind = Literal["load-reg", "line-reg", "temp-curve", "psrr", "load-tran", "line-tran", "enable-startup"]
+Kind = Literal[
+    "load-reg", "line-reg", "temp-curve", "psrr", "load-tran", "line-tran", "enable-startup", "enable-sine"
+]
 TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
 Quantity = Literal["vout", "vref", "iin"]
 Span = tuple[float, float]
@@ -101,6 +103,7 @@ X_LABELS: dict[str, str] = {
     "load-tran": "Time from the load step",
     "line-tran": "Time from the VIN step",
     "enable-startup": "Time from the enable edge",
+    "enable-sine": "EN_AIN (V)",
 }
 # ldo-bench's edge names. load-tran: load step up (VOUT dips), load step down (VOUT rises).
 # line-tran: VIN step up (VOUT rises), VIN step down. enable-startup: enable on (VOUT rises from 0),
@@ -165,6 +168,11 @@ class FigureSpec(BaseModel):
     zoom_us: Span | dict[Literal["rising", "falling"], Span] | None = Field(
         None, description="transients: a second column over this span (µs); one pair, or one per edge"
     )
+    sim_input: str | None = Field(
+        None,
+        description="enable-sine only (and required there): the sim signal that is the comparator's "
+        "input, EN_AIN (e.g. /en_analog); sim_signal is its output, EN_OUT",
+    )
     sim_axis: Literal["shared", "own", "both"] = Field(
         "shared",
         description="'own' puts the sim on a right-hand axis with the same V/div, offset so the two "
@@ -199,6 +207,17 @@ class FigureSpec(BaseModel):
             )
         if self.measured_signal == "iin" and self.sim_axis != "shared":
             raise ValueError("measured_signal = 'iin' is drawn on a shared axis only (sim_axis = 'shared')")
+        if (self.kind == "enable-sine") != (self.sim_input is not None):
+            raise ValueError(
+                "sim_input (the comparator's input signal) is for, and needed by, enable-sine figures"
+            )
+        if self.kind == "enable-sine" and (
+            self.sim_axis != "shared" or self.measured_signal != "vout" or self.vout_range is not None
+        ):
+            raise ValueError(
+                "enable-sine figures take no sim_axis, measured_signal or vout_range (both panels are "
+                "EN_AIN and EN_OUT as measured, on shared axes)"
+            )
         if self.kind == "psrr" and self.sim_axis != "shared":
             raise ValueError("psrr figures are drawn on a shared axis only (sim_axis = 'shared')")
         if self.kind == "psrr" and self.vout_range is not None:
@@ -271,6 +290,10 @@ class SummarySpec(BaseModel):
         description="a line-reg figure, or a list of them (one per load): dropout (VIN - VOUT where VOUT "
         "is 1 % below its value at 1.8 V)",
     )
+    enable_sine: str | None = Field(
+        None,
+        description="an enable-sine figure: VT+, VT-, hysteresis and EN_OUT chatter (extra edges per switch)",
+    )
     psrr: str | None = Field(None, description="a psrr figure: PSRR at each of psrr_freqs_hz")
     psrr_freqs_hz: list[float] = Field(default_factory=lambda: list(DEFAULT_PSRR_FREQS_HZ), min_length=1)
 
@@ -283,7 +306,7 @@ class SummarySpec(BaseModel):
     def sources(self) -> dict[str, str]:
         """{figure name: the kind it must be}, for the figures this table reads."""
         out = {name: "line-reg" for name in self.line_regs()}
-        for key, kind in (("enable", "enable-startup"), ("psrr", "psrr")):
+        for key, kind in (("enable", "enable-startup"), ("enable_sine", "enable-sine"), ("psrr", "psrr")):
             if getattr(self, key) is not None:
                 out[getattr(self, key)] = kind
         return out
@@ -291,7 +314,7 @@ class SummarySpec(BaseModel):
     @model_validator(mode="after")
     def _something(self) -> SummarySpec:
         if not self.sources():
-            raise ValueError("[summary] needs at least one of enable, line_reg, psrr")
+            raise ValueError("[summary] needs at least one of enable, enable_sine, line_reg, psrr")
         if any(not (math.isfinite(f) and f > 0) for f in self.psrr_freqs_hz):
             raise ValueError(f"psrr_freqs_hz must be frequencies > 0 Hz, got {self.psrr_freqs_hz}")
         return self
@@ -364,6 +387,8 @@ class SimCurve:
     params: dict[str, str]  # from the header's parentheses, e.g. {"iload": "0.02"}
     x: np.ndarray
     y: np.ndarray
+    # enable-sine: the comparator's input (sim_input, V) at the same x; empty otherwise
+    ain: np.ndarray = field(default_factory=lambda: np.array([]))
 
 
 _HEADER = re.compile(r"^(?P<signal>[^()]+?)\s*(?:\((?P<params>[^()]*)\))?\s+(?P<axis>[XY])$")
@@ -464,8 +489,21 @@ def read_sim_csv(path: Path, signal: str = "/vout") -> SimCurve:
 
 
 def read_sim_for(spec: FigureSpec) -> SimCurve:
-    """The figure's sim signal (sim_signal, default /vout) from its sim file."""
-    return read_sim_csv(spec.sim, spec.sim_signal)
+    """The figure's sim signal (sim_signal, default /vout) from its sim file. enable-sine: with
+    sim_input as `ain`, at the output's times (linear between the input's own samples, as Spectre
+    interpolates; the same samples when both share an X column, as an export of one run does)."""
+    out = read_sim_csv(spec.sim, spec.sim_signal)
+    if spec.sim_input is None:
+        return out
+    inp = read_sim_csv(spec.sim, spec.sim_input)
+    if inp.x[0] > out.x[0] or inp.x[-1] < out.x[-1]:
+        raise ReportInputError(
+            f"{spec.sim.name}: {spec.sim_input} ({inp.x[0]:g} to {inp.x[-1]:g} s) doesn't cover "
+            f"{spec.sim_signal} ({out.x[0]:g} to {out.x[-1]:g} s)"
+        )
+    same = len(inp.x) == len(out.x) and np.array_equal(inp.x, out.x)
+    ain = inp.y if same else np.interp(out.x, inp.x, inp.y)
+    return SimCurve(out.signal, out.params, out.x, out.y, ain)
 
 
 # --- Measurement: an ldo-bench run folder ------------------------------------------------------
@@ -489,6 +527,8 @@ class MeasuredRun:
     # psrr: True where the bench's floor_limited column says the point is only a lower bound (the
     # VOUT ripple was at the meter's floor). Same order as x; empty for other kinds.
     floor_limited: np.ndarray = field(default_factory=lambda: np.array([], dtype=bool))
+    # enable-sine: x is t (s), vout is EN_OUT (V) and ain is EN_AIN (V), from waveform.csv
+    ain: np.ndarray = field(default_factory=lambda: np.array([]))
 
 
 # DC tests: the file with the points, and its x column. temp-curve: one row per temperature bin,
@@ -532,6 +572,10 @@ def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
         raise ReportInputError(f"{folder.name}: not a valid run: {summary.get('issues')}")
     if kind in TRANSIENT_KINDS:
         return _read_transient(folder, kind, summary, quantity)
+    if kind == "enable-sine":
+        t, ain = _read_capture(folder, "waveform.csv", "en_ain_v")
+        _, out = _read_capture(folder, "waveform.csv", "en_out_v")
+        return MeasuredRun(folder, kind, summary, t, out, meta, ain=ain)
     data_file, xcol = _DC_DATA[kind]
     ycol = "psrr_db" if kind == "psrr" else f"{quantity}_v"
     try:
@@ -691,6 +735,8 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
         _check_transient(spec, sim, run)
         if spec.kind == "line-tran":
             _check_iload(spec, sim, run)
+    elif spec.kind == "enable-sine":
+        _check_sine(spec, sim, run)
     elif spec.kind == "temp-curve":
         if sim.x.min() < -100 or sim.x.max() > 250:
             raise ReportInputError(
@@ -719,6 +765,40 @@ def check_pair(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
         _check_iload(spec, sim, run)
 
 
+SINE_VT_TOLERANCE_V = 0.005  # waveform.csv's thresholds vs summary.json's (the mean over every capture)
+
+
+def _check_sine(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+    """enable-sine: a sine run of EN_OUT (not a square or VOUT one), at the sim's frequency, whose
+    saved waveform gives the thresholds its summary.json records (within SINE_VT_TOLERANCE_V)."""
+    s = run.summary
+    if s.get("shape") != "sine":
+        raise ReportInputError(
+            f"{run.folder.name}: a {s.get('shape')!r} run; the figure needs a sine one (enable-sine --shape sine)"
+        )
+    if s.get("output") != "en_out":
+        raise ReportInputError(f"{run.folder.name}: measures {s.get('output')!r}; the figure compares EN_OUT")
+    f_run = s.get("frequency")
+    if not isinstance(f_run, int | float) or f_run <= 0:
+        raise ReportInputError(f"{run.folder.name}/summary.json: no input frequency")
+    if sim.x.max() > 1e3:
+        raise ReportInputError(f"{spec.sim.name}: X should be time in s, goes up to {sim.x.max():g}")
+    f_sim = 1 / _sine_period(sim.x, sim.ain, spec.sim.name)
+    if not math.isclose(f_sim, f_run, rel_tol=0.05):
+        raise ReportInputError(
+            f"{spec.name}: the sim's input is a {f_sim / 1e3:.3g} kHz sine, the run's {f_run / 1e3:.3g} kHz"
+        )
+    measured = sine_thresholds(run.x, run.ain, run.vout, f_run, run.folder.name)
+    for key, got in (("vt_rise", measured.vt_rise), ("vt_fall", measured.vt_fall)):
+        want = (s.get(key) or {}).get("mean")
+        if not isinstance(want, int | float) or abs(got - want) > SINE_VT_TOLERANCE_V:
+            raise ReportInputError(
+                f"{run.folder.name}: waveform.csv gives {key} = {got * 1e3:.1f} mV, summary.json "
+                f"{want if want is None else f'{want * 1e3:.1f} mV'}: not the same run?"
+            )
+    sim_thresholds(sim, f_run, spec.sim.name)  # the sim's thresholds can be found
+
+
 def _check_iload(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     """line-reg / line-tran: the sim's iload (from its header) within 10 % of the run's load, when
     both record one."""
@@ -737,6 +817,81 @@ def _check_iload(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
         )
 
 
+# --- enable-sine: comparator thresholds ---------------------------------------------------------
+@dataclass(frozen=True)
+class SineThresholds:
+    """A comparator's thresholds (V) from its sine input and its output, by one rule on both sides.
+
+    The output's switches come in bursts (one per input half-cycle): its midpoint crossings closer
+    together than an eighth of the input's period. The first crossing of each burst is the switch;
+    the input there (interpolated between samples) is a threshold, VT+ when the output rises and VT-
+    when it falls, each the mean over its bursts. Any further crossings in a burst are chatter.
+    """
+
+    vt_rise: float  # V, mean over the rising switches
+    vt_fall: float  # V, mean over the falling switches
+    chatter: float  # extra output crossings per switch (0: one clean crossing each)
+    n_rise: int
+    n_fall: int
+    t_first_rise: float  # s, the first rising switch
+
+    @property
+    def hysteresis(self) -> float:
+        """VT+ - VT- (V)."""
+        return self.vt_rise - self.vt_fall
+
+
+def _sine_period(t: np.ndarray, ain: np.ndarray, what: str = "the input") -> float:
+    """The input sine's period (s): the median time between its upward passes through its midpoint
+    (with a band of 10 % of its swing, so noise doesn't count as a pass). Needs two passes."""
+    lo, hi = float(ain.min()), float(ain.max())
+    mid, band = (lo + hi) / 2, 0.1 * (hi - lo)
+    state = np.where(ain > mid + band, 1, np.where(ain < mid - band, -1, 0))
+    idx = np.nonzero(state)[0]
+    up = idx[1:][(state[idx[1:]] == 1) & (state[idx[:-1]] == -1)]
+    if len(up) < 2 or hi - lo <= 0:
+        raise ReportInputError(f"{what}: the input isn't a sine with two full cycles")
+    return float(np.median(np.diff(t[up])))
+
+
+def sine_thresholds(
+    t: np.ndarray, ain: np.ndarray, out: np.ndarray, frequency: float | None = None, what: str = "the data"
+) -> SineThresholds:
+    """VT+, VT-, chatter (SineThresholds) of a comparator from t (s), its input ain and output out (V).
+    frequency (Hz): the input's; found from ain if None. The output's midpoint is halfway between
+    its lowest and highest sample."""
+    period = 1 / frequency if frequency else _sine_period(t, ain, what)
+    mid = (float(out.min()) + float(out.max())) / 2
+    above = out > mid
+    i = np.nonzero(above[1:] != above[:-1])[0] + 1  # out crosses mid between i - 1 and i
+    if len(i) == 0:
+        raise ReportInputError(f"{what}: the output never switches")
+    frac = (mid - out[i - 1]) / (out[i] - out[i - 1])
+    t_x = t[i - 1] + frac * (t[i] - t[i - 1])
+    v_x = ain[i - 1] + frac * (ain[i] - ain[i - 1])
+    rising = above[i]
+    starts = np.concatenate([[0], np.nonzero(np.diff(t_x) > period / 8)[0] + 1])
+    first_rise = starts[rising[starts]]
+    first_fall = starts[~rising[starts]]
+    if not len(first_rise) or not len(first_fall):
+        raise ReportInputError(f"{what}: the output doesn't switch both ways")
+    return SineThresholds(
+        vt_rise=float(np.mean(v_x[first_rise])),
+        vt_fall=float(np.mean(v_x[first_fall])),
+        chatter=(len(i) - len(starts)) / len(starts),
+        n_rise=len(first_rise),
+        n_fall=len(first_fall),
+        t_first_rise=float(t_x[first_rise[0]]),
+    )
+
+
+def sim_thresholds(sim: SimCurve, frequency: float, what: str = "the sim") -> SineThresholds:
+    """sine_thresholds() of an enable-sine sim, from one input period after its start: the first
+    cycle holds the start-up (EN_OUT glitches while the circuit powers up)."""
+    keep = sim.x >= sim.x[0] + 1 / frequency
+    return sine_thresholds(sim.x[keep], sim.ain[keep], sim.y[keep], frequency, what)
+
+
 # --- Drawing -----------------------------------------------------------------------------------
 def _conditions(kind: Kind, run: MeasuredRun) -> str:
     """The test condition from the measured run's own summary, for the figure's subtitle."""
@@ -753,6 +908,13 @@ def _conditions(kind: Kind, run: MeasuredRun) -> str:
             parts.append(rf"$I_{{LOAD}}$ = {s['i_load_a'] * 1e3:.1f} mA")
         if isinstance(s.get("amplitude_v"), int | float):
             parts.append(f"{s['amplitude_v'] * 1e3:.0f} mV ripple")
+        return "  ·  ".join(parts)
+    if kind == "enable-sine":
+        parts = []
+        if isinstance(s.get("frequency"), int | float):
+            parts.append(f"{s['frequency'] / 1e3:g} kHz sine")
+        if isinstance(s.get("sine_low"), int | float) and isinstance(s.get("sine_high"), int | float):
+            parts.append(f"EN_AIN {s['sine_low']:g} to {s['sine_high']:g} V")
         return "  ·  ".join(parts)
     vin = (run.meta.get("curve_settings") or {}).get("vin")
     if kind == "temp-curve" and isinstance(vin, int | float):
@@ -1093,13 +1255,74 @@ def _mark_dropout(ax, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float]
         )
 
 
+SINE_LOOP_HALF_V = 0.08  # enable-sine panel (b): at least this far (V) either side of the thresholds
+IN_STYLE = {"ls": (0, (4, 2)), "lw": 0.8}  # enable-sine: EN_AIN dashed, EN_OUT solid
+
+
+def _sine_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
+    """enable-sine: (a) EN_AIN and EN_OUT over one input cycle, each side's t = 0 at its first rising
+    switch; (b) EN_OUT against EN_AIN around the thresholds, each side's VT+ / VT- marked."""
+    f = float(run.summary["frequency"])
+    period = 1 / f
+    th_sim = sim_thresholds(sim, f, spec.sim.name)
+    th_meas = sine_thresholds(run.x, run.ain, run.vout, f, run.folder.name)
+    fig, (ax_t, ax_v) = plt.subplots(1, 2, figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
+    span = (-0.25 * period, 1.0 * period)  # s around each side's first rising switch
+    for t, ain, out, th, color, label in (
+        (sim.x, sim.ain, sim.y, th_sim, SIM_COLOR, spec.sim_label),
+        (run.x, run.ain, run.vout, th_meas, MEASURED_COLOR, spec.measured_label),
+    ):
+        tt = t - th.t_first_rise
+        sel = _with_neighbours(tt, *span)
+        ax_t.plot(tt[sel] * 1e3, ain[sel], color=color, label=f"_{label} EN_AIN", zorder=2, **IN_STYLE)
+        ax_t.plot(tt[sel] * 1e3, out[sel], color=color, lw=1.0, label=f"_{label} EN_OUT", zorder=3)
+        ax_v.plot(ain, out, color=color, lw=0.9, label=label, zorder=2 if color == SIM_COLOR else 3)
+    ax_t.set_xlim(span[0] * 1e3, span[1] * 1e3)
+    ax_t.set_xlabel("Time from the first rising switch (ms)")
+    ax_t.set_ylabel("EN_AIN, EN_OUT (V)")
+    ax_t.set_title("(a) One input cycle", fontweight="normal")
+    vts = [th_sim.vt_rise, th_sim.vt_fall, th_meas.vt_rise, th_meas.vt_fall]
+    lo, hi = min(vts) - SINE_LOOP_HALF_V, max(vts) + SINE_LOOP_HALF_V
+    ax_v.set_xlim(lo, hi)
+    for th, color, y in ((th_sim, SIM_COLOR, 0.62), (th_meas, MEASURED_COLOR, 0.38)):
+        for v in (th.vt_rise, th.vt_fall):
+            ax_v.axvline(v, color=color, lw=0.7, ls=(0, (1, 2)), zorder=1, label="_threshold")
+        ax_v.text(
+            0.03,
+            y,
+            f"VT+ {th.vt_rise * 1e3:.1f} mV\nVT\u2212 {th.vt_fall * 1e3:.1f} mV",
+            transform=ax_v.transAxes,
+            fontsize=7.5,
+            color=color,
+            va="center",
+        )
+    ax_v.set_xlabel(X_LABELS["enable-sine"])
+    ax_v.set_ylabel("EN_OUT (V)")
+    ax_v.set_title("(b) Transfer curve, at the thresholds", fontweight="normal")
+    for ax in (ax_t, ax_v):
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+    proxies = [
+        plt.Line2D([], [], color=SIM_COLOR, lw=1.0),
+        plt.Line2D([], [], color=MEASURED_COLOR, lw=1.0),
+        plt.Line2D([], [], color=INK_2, lw=1.0),
+        plt.Line2D([], [], color=INK_2, **IN_STYLE),
+    ]
+    names = [spec.sim_label, spec.measured_label, "EN_OUT", "EN_AIN"]
+    fig.legend(proxies, names, loc="outside lower center", ncols=4)
+    return fig, [ax_t, ax_v]
+
+
 def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     """The figure for one pair. DC: with zoom_x, the whole sweep (a) next to the zoom (b).
-    Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it."""
+    Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it.
+    enable-sine: one input cycle (a) next to the transfer curve (b)."""
     _PENDING_LABELS.clear()
     with plt.rc_context(STYLE):
         if spec.kind in TRANSIENT_KINDS:
             fig, axes = _transient_figure(spec, sim, run)
+        elif spec.kind == "enable-sine":
+            fig, axes = _sine_figure(spec, sim, run)
         elif spec.zoom_x is None:
             fig, ax = plt.subplots(figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
             _draw(ax, spec, sim, run, None)
@@ -1223,6 +1446,35 @@ def enable_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Me
     ]
 
 
+def enable_sine_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """VT+, VT- and hysteresis (mV), and EN_OUT chatter (extra crossings per switch), by
+    sine_thresholds() on both sides (the sim from its second input cycle). The bench samples at
+    its sample_rate, so chatter faster than that can't show in the measured column."""
+    f = float(run.summary["frequency"])
+    a = sim_thresholds(sim, f, spec.sim.name)
+    b = sine_thresholds(run.x, run.ain, run.vout, f, run.folder.name)
+    fs = run.summary.get("sample_rate")
+    at = f", bench at {fs / 1e6:.2g} MS/s" if isinstance(fs, int | float) else ""
+    return [
+        Metric("Threshold rising, VT+", "mV", "{:.1f}", Value(a.vt_rise * 1e3), Value(b.vt_rise * 1e3)),
+        Metric("Threshold falling, VT\u2212", "mV", "{:.1f}", Value(a.vt_fall * 1e3), Value(b.vt_fall * 1e3)),
+        Metric(
+            "Hysteresis (VT+ \u2212 VT\u2212)",
+            "mV",
+            "{:.1f}",
+            Value(a.hysteresis * 1e3),
+            Value(b.hysteresis * 1e3),
+        ),
+        Metric(
+            f"Output chatter (extra EN_OUT edges per switch{at})",
+            "",
+            "{:.1f}",
+            Value(a.chatter),
+            Value(b.chatter),
+        ),
+    ]
+
+
 DROPOUT_VIN_V = 1.8  # VOUT at this VIN is the regulated level the dropout is measured from
 
 
@@ -1303,6 +1555,8 @@ def summary_metrics(
     rows: list[Metric] = []
     if summary.enable is not None:
         rows += enable_metrics(*loaded[summary.enable])
+    if summary.enable_sine is not None:
+        rows += enable_sine_metrics(*loaded[summary.enable_sine])
     for name in summary.line_regs():
         rows += line_reg_metrics(*loaded[name][1:])
     if summary.psrr is not None:

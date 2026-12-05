@@ -2,5 +2,9 @@ metric,unit,Simulation (tt),Measured (JAFWAK)
 Start-up time (EN to 99 % VOUT),ms,6.00,2.25
 Shutdown time (EN to 10 % VOUT),ms,4.99,5.30
 "VOUT, enabled",V,1.203,1.196
+"Threshold rising, VT+",mV,794.6,844.3
+"Threshold falling, VT−",mV,794.1,832.4
+Hysteresis (VT+ − VT−),mV,0.6,11.9
+"Output chatter (extra EN_OUT edges per switch, bench at 2 MS/s)",,14.0,0.0
 Dropout @ 1 mA (VOUT 1 % low),mV,374,409
 Dropout @ 20 mA (VOUT 1 % low),mV,433,473
