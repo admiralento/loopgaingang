@@ -31,6 +31,17 @@ VIN 1.80 V, load code 5 (4.6 mA), 8 averages, 20 ms window, C_OUT = 10 µF. Resu
 - **The 12-02 run's ~11 ms wait didn't recur.** Not explained.
 - **Scope 2 was on J6, the level-shifted DIO 5 (EN_CTRL_18), not on EN_IN** (Alek, 2026-12-04). With J6 7-8 fitted that is EN_AIN, the enable block's input. So this run's `en_in_v` column and "EN_IN" labels are really EN_AIN, and the EN-referenced times run from EN_AIN crossing 0.9 V: the same node as the sim's `/en_analog`, so the sim comparison above stands, and the times include the enable block's own delay. Where the 12-02 run's scope 2 was is not known.
 
+## 2026-12-04 (morning): `enable-sine` on JAFWAK, the 1 kHz sine, against the PEX sim
+
+1 kHz sine, EN_AIN 0 to 1.8 V from W1, EN_OUT on scope 1, 2.04 MS/s, 8 captures per run, VIN 1.80 V. Results in `results/enable-sine/`; 115118 is copied unchanged to `char_results/`. This is the first valid 1 kHz sine on the board (the 2026-11-12 one hit the AD2 arm race).
+
+- **`20261204-114736_..._INVALID`** and **`20261204-114837_..._INVALID`:** EN_OUT didn't switch in any capture (scope 1 swung 0.01 V while the input made 71-72 rising passes); the run asked whether scope 1 was on J8.2 and EN_VDD powered (J1 9-11). What was changed before the next run isn't recorded.
+- **`115007`, `115118`, `115311`** (valid): VT+ **845.8 / 845.5 / 842.0 mV**, VT− **832.8 / 831.0 / 830.4 mV**, hysteresis **13.0 / 14.5 / 11.6 mV**; EN_OUT edges about 6 µs (10-90 %).
+- **Against the PEX sim** (`sim_results/en_tran_sine.csv`, tt, 1 kHz 0-1.8 V on `/en_analog`, out `/en`), figure `report/figures/en_sine` and the summary table, from 115118's saved capture by the report's rule (first output crossing per switch): sim VT+ **794.6 mV**, VT− **794.1 mV**, hysteresis **0.6 mV**; board **844.3 / 832.4 / 11.9 mV**. So the board switches 40-50 mV higher with about 20 times the hysteresis.
+- **The sim's EN_OUT chatters:** 28 extra crossings in 0.25 µs after each falling switch (the report's 14.0 per switch averages rising and falling). The bench samples every 0.49 µs, so it can't see chatter that fast; its 0.0 is "none seen at 2 MS/s".
+- **A shelf on the board's EN_OUT** (figure, panel b): EN_OUT leaves 0 V at about 0.80 V of EN_AIN, the sim's threshold, sits at roughly 0.3-0.5 V, and finishes switching at 0.83-0.85 V. If that is the stage after the comparator (what drives or loads EN_OUT), the 50 mV and the extra hysteresis aren't the comparator's own. Not checked: an inference from the plot. Probing at the comparator's output, or checking what EN_OUT drives, would settle it.
+- **The 2026-11-12 triangle run recorded VT 456 mV with no hysteresis.** It doesn't agree with today's runs; not explained.
+
 ## 2026-12-03: `psrr --meter sa` on JAFWAK (three tries, none valid); Joseph's 2026-12-02 `enable-startup` against the sim
 
 **psrr** (`--meter sa`, default JAFWAK settings: VIN 1.80 V ± 50 mV, load code 22 = 20.04 mA, 100 Hz–1 MHz):
