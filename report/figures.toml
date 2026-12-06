@@ -168,10 +168,10 @@ name = "psrr"
 kind = "psrr"
 title = "PSRR"
 measured = "../char_results/20261120-143925_JAFWAK_psrr"   # --meter sa: AD2 to 21.5 kHz, 8591E from 46.4 kHz
-# Once exported (PEX, TT; the psrr job in cadence/export_sims.ocn):
-# sim = "../sim_results/psrr.csv"
-# sim_signal = "PSRR:/vcc:/vout"
-sim_label = "Simulation (tt)"
+# PEX, TT: the extracted LDO in the same testbench, run on its own (report/README.md, "PEX PSRR and IQ")
+sim = "../sim_results/psrr.csv"
+sim_signal = "PSRR:/vcc:/vout"
+sim_label = "Simulation (PEX, tt)"
 measured_label = "Measured (JAFWAK)"
 
 [[figure]]
@@ -183,11 +183,12 @@ measured_rails = [
     "../char_results/20261113-154316_JAFWAK_iq",   # series, BGR_VDD (DMM in place of J1 1-3)
     "../char_results/20261113-162604_JAFWAK_iq",   # series, OTA_VDD (DMM in place of J1 13-15)
 ]
-# Once exported (supply current against VIN, LDO enabled / disabled):
-# sim = "../sim_results/iq_enabled.csv"
-# sim_disabled = "../sim_results/iq_disabled.csv"
-# sim_signal = "-I:/V0/PLUS"
-sim_label = "Simulation (tt)"
+# PEX, TT, 1.2 µA load (the AD2 scope on VOUT, which the measured runs also carry): report/README.md,
+# "PEX PSRR and IQ". The netlist saves the supply's terminal as V0:p.
+sim = "../sim_results/iq_enabled.csv"
+sim_disabled = "../sim_results/iq_disabled.csv"
+sim_signal = "-I:V0:p"
+sim_label = "Simulation (PEX, tt)"
 measured_label = "Measured (JAFWAK)"
 
 [summary]
@@ -202,5 +203,5 @@ load_reg = "load_reg"     # VOUT change from 1 to 20 mA, output resistance
 load_tran = "load_tran"   # drop on the load step up, overshoot on the step down
 line_tran = "line_tran"   # overshoot on the VIN step up, drop on the step down
 temp = "temp"             # VREF span and drift over the measured range
-iq = "iq"                 # quiescent and shutdown current at 1.8 V (no sim yet: n/a)
-psrr = "psrr"             # PSRR at 100 Hz ... 1 MHz (no sim yet: n/a)
+iq = "iq"                 # quiescent and shutdown current at 1.8 V
+psrr = "psrr"             # PSRR at 100 Hz ... 1 MHz

@@ -99,9 +99,20 @@ To get one library across the board in Cadence, put the model files in one place
   - from an `iq` figure: the quiescent (enabled) and shutdown (disabled) current of each run at VIN = 1.8 V (µA), interpolated between the sweep points around it. Next to a point under the DMM floor it's an upper bound ("< …", with those points at the floor). The sim column is the total input's, "n/a" until the sims are exported, and "n/a" for the rails.
   - Nothing is made up. An edge that isn't in the capture is written as a bound ("> 4.50 ms"), and so is a sweep that stops before dropout ("< …"). A frequency outside the data is "n/a", and a PSRR next to a floor-limited point is "≥".
 
+### PEX PSRR and IQ (`psrr.csv`, `iq_enabled.csv`, `iq_disabled.csv`)
+
+These sims are PEX, TT, 27 °C, but they weren't exported from a maestro history like the others:
+
+- **Netlist.** The `DC_op` and `PSRR` tests of `maestro_372b_jk` (the same `en_ldo_layout_tb` testbench, `tsmc180.scs` section TT), with the schematic `group_001_LDO` subcircuit replaced by its calibre (extracted) one from a June 2026 netlist of the taped-out layout. The ports match one for one. `load_switch` and `en_switch` are set to 0, which those two tests need to run. Run in Spectre 21.10 on caddy12 (`~/claude_ldo/pex/` there).
+- **Check.** The extracted LDO at 1.8 V and a 100 µA load draws 32.19 µA, the same as the PEX IQ in the Milestone 3 report.
+- **`iq_enabled.csv`, `iq_disabled.csv`:** DC sweeps of VIN, 1.4 to 1.9 V in 50 mV steps, with `ENABLE` at 1.8 V and at 0 V, and a 1.2 µA load: the AD2 scope's 1 MΩ on VOUT, which the measured iq runs also carry. Exported with `cadence/export_sims.ocn` (`'dc`, signals `-I:V0:p` and `vout`: the netlist saves the supply's terminal as `V0:p`, hence the figure's `sim_signal`).
+- **`psrr.csv`:** AC, 10 Hz to 100 GHz at 20 points per decade, 1 mA load. The run saved every node (3.7 GB of PSF), more than `export_sims.ocn` could open, so `vcc` and `vout` were read straight from the PSF file and written in the script's layout (`dB20(vcc/vout)`, the same header). It is cut at 10 MHz, a decade past the last measured point; above about 100 MHz the sim shows the package and bond-wire resonance.
+
+To redo them from a fresh extraction: run the tests on PEX in maestro (calibre first in the switch view list), set `load_switch = 0` and `en_switch = 0`, save only `vcc` and `vout` for the AC run, and export with `export_sims.ocn`.
+
 ### Still to export (PEX, TT)
 
-The committed sims are from Alek's maestro setup (PEX, TT). PSRR, Iq and the enable input current don't have a sim CSV yet. The `psrr` and `iq` figures are already in `figures.toml`, drawn from the measurement alone (`psrr` and `iq` are the kinds that allow that), with their table rows reading "n/a" for the sim. Once the CSV is in `sim_results/`, uncomment their `sim` lines. The PSRR and enable input-current `exportJobs` lines are in `cadence/export_sims.ocn` (`psrr`, `en_iin`), commented out: set the history folder, export, copy to `sim_results/`. The input-current figure still needs adding:
+The enable input current doesn't have a sim CSV yet. Its `exportJobs` line is in `cadence/export_sims.ocn` (`en_iin`), commented out: set the history folder, export, copy to `sim_results/`. The figure still needs adding:
 
 ```toml
 [[figure]]
