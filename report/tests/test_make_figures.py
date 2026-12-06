@@ -1167,7 +1167,8 @@ def _enable_pair():
 
 def test_enable_metrics_use_the_same_rule_on_both_sides():
     s, sim, run = _enable_pair()
-    startup, shutdown, vout = mf.enable_metrics(s, sim, run)
+    delay, startup, shutdown, vout = mf.enable_metrics(s, sim, run)
+    assert delay.sim.number == pytest.approx(0.4) and delay.measured.number == pytest.approx(2.4)
     assert startup.sim.number == pytest.approx(3.96) and startup.measured.number == pytest.approx(5.96)
     assert shutdown.sim.number == pytest.approx(0.9) and shutdown.measured.number == pytest.approx(1.8)
     assert vout.sim.number == pytest.approx(1.2) and vout.measured.number == pytest.approx(1.19)
@@ -1186,7 +1187,7 @@ def test_a_start_up_longer_than_the_capture_is_a_bound_not_a_number():
         run.vout,
         edges={"rising": [(mt[short], mv[short])], "falling": run.edges["falling"]},
     )
-    startup = mf.enable_metrics(s, sim, run)[0]
+    startup = mf.enable_metrics(s, sim, run)[1]
     assert startup.measured.bound == ">" and startup.measured.number == pytest.approx(mt[short][-1] * 1e3)
     assert startup.measured.text("{:.2f}").startswith("> ")
 
@@ -1504,3 +1505,126 @@ def test_summary_gives_the_thresholds_and_the_chatter(tmp_path):
     chatter = next(m for k, m in rows.items() if k.startswith("Output chatter"))
     assert chatter.sim.number == pytest.approx(2.0)
     assert chatter.measured.number == 0
+
+
+# --- Summary metrics: every number on the slides comes from here --------------------------------
+def test_load_reg_change_from_1_to_20_ma_and_its_resistance():
+    i = np.linspace(0.0, 0.025, 26)
+    dv, r = mf.load_reg_change(i, 1.2 - 0.2 * i, (0.001, 0.020))  # 0.2 Ω
+    assert dv.number == pytest.approx(-3.8)  # mV: 19 mA through 0.2 Ω
+    assert r.number == pytest.approx(0.2)
+    dv, r = mf.load_reg_change(i[i < 0.01], 1.2 - 0.2 * i[i < 0.01], (0.001, 0.020))  # never reaches 20 mA
+    assert dv.number is None and r.number is None
+
+
+def test_load_reg_rows_use_the_loads_both_sweeps_cover():
+    sim = mf.SimCurve("/vout", {}, np.linspace(0.001, 0.020, 20), 1.2 - 0.1 * np.linspace(0.001, 0.020, 20))
+    i = np.linspace(0.0, 0.0199, 24)
+    run = mf.MeasuredRun(Path("run"), "load-reg", {}, i, 1.19 - 0.2 * i)
+    dv, r = mf.load_reg_metrics(sim, run)
+    assert "1.0 → 19.9 mA" in dv.label
+    assert dv.sim.number == pytest.approx(-0.1 * 18.9) and dv.measured.number == pytest.approx(-0.2 * 18.9)
+    assert r.measured.number == pytest.approx(0.2)
+
+
+def test_line_reg_slope_is_a_fit_over_1v7_to_1v9_only():
+    vin = np.round(np.arange(1.2, 1.901, 0.01), 3)
+    vout = np.minimum(vin - 0.3, 1.1 + 0.05 * vin)  # 50 mV/V once regulating; a knee below
+    assert mf.line_reg_slope(vin, vout).number == pytest.approx(50.0)
+    assert mf.line_reg_slope(vin[vin < 1.6], vout[vin < 1.6]).number is None
+
+
+def test_step_peak_is_the_drop_or_overshoot_from_the_level_before():
+    t = np.linspace(-10e-6, 100e-6, 11001)  # 10 ns steps
+    v = np.interp(t, [-10e-6, 0, 1e-6, 11e-6, 100e-6], [1.2, 1.2, 1.19, 1.196, 1.196])
+    assert mf.step_peak(t, v, (-10e-6, 100e-6), direction=-1).number == pytest.approx(-10.0, abs=1e-6)
+    up = 2 * 1.2 - v  # mirrored: an overshoot
+    assert mf.step_peak(t, up, (-10e-6, 100e-6), direction=+1).number == pytest.approx(10.0, abs=1e-6)
+    with pytest.raises(mf.ReportInputError, match="doesn't cover"):
+        mf.step_peak(t, v, (-20e-6, 100e-6), direction=-1)
+
+
+def test_step_peak_weights_sparse_samples_by_time():
+    """Spectre writes few points where VOUT is flat: the level before is a mean over time."""
+    t = np.r_[-10e-6, np.linspace(-1e-6, -1e-9, 100), 1e-7, 50e-6, 100e-6]
+    v = np.where(t < -1e-6, 1.21, 1.2)  # 1.21 V for 9 µs, then 1.2 V for the last µs (many samples)
+    v[t >= 0] = 1.19
+    # over time: 1.21 -> 1.2 V linearly for 9 µs (mean 1.205 V), then 1.2 V for 1 µs. A plain mean
+    # of the samples would be ~1.2001 V, all but the first sample being in the last µs.
+    pre = (1.205 * 9 + 1.2 * 1) / 10
+    got = mf.step_peak(t, v, (-10e-6, 100e-6), direction=-1).number
+    assert got == pytest.approx((1.19 - pre) * 1e3, abs=0.01)
+
+
+def test_temp_drift_over_the_measured_range_box_method():
+    temp = np.linspace(-20.0, 120.0, 141)
+    vref = 1.2 + 1e-6 * (temp - 40.0) ** 2
+    span, ppm = mf.temp_drift(temp, vref, (10.0, 60.0))
+    assert span.number == pytest.approx(0.9)  # mV: 900 µV at 10 °C down to 0 at 40 °C
+    inside = vref[(temp >= 10) & (temp <= 60)]
+    assert ppm.number == pytest.approx(0.9e-3 / (inside.mean() * 50.0) * 1e6, rel=1e-3)
+
+
+def test_committed_summary_matches_what_the_bench_measured():
+    """The table's measured column, worked out from the saved waveforms, agrees with the numbers
+    ldo-bench computed on the day (summary.json), where the bench computed the same thing."""
+    manifest = mf.read_manifest(mf.DEFAULT_MANIFEST)
+    specs = {s.name: s for s in mf.load_manifest(mf.DEFAULT_MANIFEST)}
+    loaded = {}
+    for name in manifest.summary.sources():
+        s = specs[name]
+        sim, run = mf.read_sim_for(s), mf.read_run_for(s)
+        mf.check_pair(s, sim, run)
+        loaded[name] = (s, sim, run)
+    rows = {r.label: r for r in mf.summary_metrics(manifest.summary, loaded)}
+    for edge, word in (("rising", "up"), ("falling", "down")):
+        ld = json.loads((specs["load_tran"].measured / "summary.json").read_text())["edges"][edge]
+        peak = next(r for k, r in rows.items() if k.startswith(f"Load step {word}"))
+        assert peak.measured.number == pytest.approx(ld["deviation"] * 1e3, abs=0.3)
+    assert sum("V_{IN}" in k and ("overshoot" in k or "drop" in k) for k in rows) == 2
+    for key in ("Load regulation", "Line regulation", "Start-up delay", "span", "drift"):
+        assert any(key in k for k in rows), key
+
+
+def _annotations_outside(fig) -> list[str]:
+    fig.canvas.draw()
+    out = []
+    for ax in fig.axes:
+        for text in ax.texts:
+            box, panel = text.get_window_extent(), ax.bbox
+            if box.x1 > panel.x1 or box.x0 < panel.x0:
+                out.append(f"{ax.get_title()}: {text.get_text()!r}")
+    return out
+
+
+def test_dropout_labels_stay_inside_their_panel_on_the_committed_figures():
+    for s in mf.load_manifest(mf.DEFAULT_MANIFEST):
+        if s.kind != "line-reg":
+            continue
+        fig = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s))
+        assert not _annotations_outside(fig), (s.name, _annotations_outside(fig))
+
+
+def test_dc_measured_points_have_no_white_edge(tmp_path):
+    """White marker edges wash out a dense series (the temperature curve) at slide size."""
+    s = spec(tmp_path)
+    fig = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s))
+    pts = next(line for line in fig.axes[0].get_lines() if line.get_label() == s.measured_label)
+    assert pts.get_markeredgecolor() != "white"
+
+
+def test_summary_table_labels_fit_their_column(tmp_path):
+    long = "Output chatter (extra EN_OUT edges per switch, bench at 2 MS/s)"  # was cut off
+    rows = [mf.Metric(long, "", "{:.1f}", mf.Value(14.0), mf.Value(0.0))]
+    summary = mf.SummarySpec(line_reg="x", sim_label="Simulation (tt)", measured_label="Measured (JAFWAK)")
+    fig = mf.summary_figure(summary, rows)
+    fig.canvas.draw()
+    table = fig.axes[0].tables[0]
+    for (r, c), cell in table.get_celld().items():  # every cell, the header row too
+        text, box = cell.get_text().get_window_extent(), cell.get_window_extent()
+        assert box.x0 <= text.x0 and text.x1 <= box.x1, (r, c, cell.get_text().get_text())
+    for c in range(3):  # and the columns line up, header and body alike
+        edges = {
+            round(cell.get_window_extent().x1, 3) for (_, cc), cell in table.get_celld().items() if cc == c
+        }
+        assert len(edges) == 1, (c, edges)

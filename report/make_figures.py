@@ -36,6 +36,7 @@ matplotlib.use("Agg")  # files only; works headless and on Windows
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.text import Annotation
 from matplotlib.ticker import MaxNLocator
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -266,6 +267,16 @@ def _expand(spec: FigureSpec) -> list[FigureSpec]:
 
 
 DEFAULT_PSRR_FREQS_HZ = (100.0, 1e3, 1e4, 1e5, 1e6)
+# [summary] keys that name one figure, and the kind that figure must be (line_reg may name several)
+SUMMARY_SOURCES = (
+    ("enable", "enable-startup"),
+    ("enable_sine", "enable-sine"),
+    ("psrr", "psrr"),
+    ("load_reg", "load-reg"),
+    ("load_tran", "load-tran"),
+    ("line_tran", "line-tran"),
+    ("temp", "temp-curve"),
+)
 
 
 class SummarySpec(BaseModel):
@@ -295,6 +306,19 @@ class SummarySpec(BaseModel):
         description="an enable-sine figure: VT+, VT-, hysteresis and EN_OUT chatter (extra edges per switch)",
     )
     psrr: str | None = Field(None, description="a psrr figure: PSRR at each of psrr_freqs_hz")
+    load_reg: str | None = Field(
+        None,
+        description="a load-reg figure: VOUT change over the loads both sweeps cover, and the output resistance",
+    )
+    load_tran: str | None = Field(
+        None, description="a load-tran figure: the drop on the load step up, the overshoot on the step down"
+    )
+    line_tran: str | None = Field(
+        None, description="a line-tran figure: the overshoot on the VIN step up, the drop on the step down"
+    )
+    temp: str | None = Field(
+        None, description="a temp-curve figure: span over the measured range, and the drift (box method)"
+    )
     psrr_freqs_hz: list[float] = Field(default_factory=lambda: list(DEFAULT_PSRR_FREQS_HZ), min_length=1)
 
     def line_regs(self) -> list[str]:
@@ -306,7 +330,7 @@ class SummarySpec(BaseModel):
     def sources(self) -> dict[str, str]:
         """{figure name: the kind it must be}, for the figures this table reads."""
         out = {name: "line-reg" for name in self.line_regs()}
-        for key, kind in (("enable", "enable-startup"), ("enable_sine", "enable-sine"), ("psrr", "psrr")):
+        for key, kind in SUMMARY_SOURCES:
             if getattr(self, key) is not None:
                 out[getattr(self, key)] = kind
         return out
@@ -314,7 +338,8 @@ class SummarySpec(BaseModel):
     @model_validator(mode="after")
     def _something(self) -> SummarySpec:
         if not self.sources():
-            raise ValueError("[summary] needs at least one of enable, enable_sine, line_reg, psrr")
+            keys = ", ".join(["line_reg"] + [k for k, _ in SUMMARY_SOURCES])
+            raise ValueError(f"[summary] needs at least one of {keys}")
         if any(not (math.isfinite(f) and f > 0) for f in self.psrr_freqs_hz):
             raise ValueError(f"psrr_freqs_hz must be frequencies > 0 Hz, got {self.psrr_freqs_hz}")
         return self
@@ -353,8 +378,8 @@ class Manifest(BaseModel):
                     raise ValueError(
                         f"[summary] needs {ref!r} to be a {kind} figure, it is {by_name[ref].kind}"
                     )
-                if by_name[ref].measured_signal != "vout":
-                    raise ValueError(f"[summary] needs {ref!r} to plot VOUT (measured_signal = 'vout')")
+                if by_name[ref].measured_signal == "iin":
+                    raise ValueError(f"[summary] needs {ref!r} to plot a voltage (VOUT or VREF), not IIN")
         return self
 
 
@@ -1141,7 +1166,13 @@ def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     fl = run.floor_limited if len(run.floor_limited) else np.zeros(len(run.x), dtype=bool)
     marker = {"ms": 3.2, "mew": 0.5, "zorder": 3}
     ax.semilogx(
-        run.x[~fl], run.vout[~fl], "o", color=MEASURED_COLOR, mec="white", label=spec.measured_label, **marker
+        run.x[~fl],
+        run.vout[~fl],
+        "o",
+        color=MEASURED_COLOR,
+        mec=MEASURED_COLOR,
+        label=spec.measured_label,
+        **marker,
     )
     if fl.any():
         ax.semilogx(
@@ -1177,7 +1208,7 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
     if spec.sim_axis != "own":  # drawn first, so the legend reads simulation, then measured
         ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     ax.plot(
-        mx, my, "o", ms=3.2, color=MEASURED_COLOR, mec="white", mew=0.5, label=spec.measured_label, zorder=3
+        mx, my, "o", ms=3.2, color=MEASURED_COLOR, mec=MEASURED_COLOR, label=spec.measured_label, zorder=3
     )
     ax.set_xlabel(X_LABELS[spec.kind])
     for axis in (ax.xaxis, ax.yaxis):
@@ -1252,7 +1283,25 @@ def _mark_dropout(ax, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float]
             va="top",
             fontsize=7.5,
             color=color,
+            bbox={"fc": "white", "ec": "none", "pad": 0.5, "alpha": 0.85},
+            zorder=5,
         )
+
+
+def _keep_inside(fig) -> None:
+    """Move any annotation that sticks out of its panel (into a right-hand axis's ticks, say) back
+    inside it, by the overflow. Runs last, once every panel has its final size."""
+    fig.draw_without_rendering()
+    pad = 2.0  # px
+    for ax in fig.axes:
+        for text in ax.texts:
+            if not isinstance(text, Annotation):
+                continue
+            box, panel = text.get_window_extent(), ax.bbox
+            dx = min(panel.x1 - pad - box.x1, 0.0) or max(panel.x0 + pad - box.x0, 0.0)
+            if dx:
+                x, y = text.xyann
+                text.xyann = (x + dx * 72.0 / fig.dpi, y)  # px -> points
 
 
 SINE_LOOP_HALF_V = 0.08  # enable-sine panel (b): at least this far (V) either side of the thresholds
@@ -1351,6 +1400,7 @@ def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
             fig.suptitle(heading, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
         while _PENDING_LABELS:  # own-axis offset labels, now that every panel has its final size
             _PENDING_LABELS.pop(0)()
+        _keep_inside(fig)
     return fig
 
 
@@ -1428,6 +1478,13 @@ def enable_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Me
         raise ReportInputError(f"{spec.name}: the measured EN-off capture has no samples before the edge")
     v_on_meas = float(np.mean(fv[ft < 0]))
     return [
+        Metric(
+            "Start-up delay (EN to 10 % VOUT)",
+            "ms",
+            "{:.2f}",
+            _edge_time(sim.x - t_on, sim.y, 0.10 * v_on_sim, rising=True),
+            _edge_time(rt, rv, 0.10 * v_on_meas, rising=True),
+        ),
         Metric(
             "Start-up time (EN to 99 % VOUT)",
             "ms",
@@ -1513,7 +1570,123 @@ def line_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
     load = run.summary.get("i_load_a")
     at = f" @ {load * 1e3:.0f} mA" if isinstance(load, int | float) else ""
     return [
-        Metric(f"Dropout{at} (VOUT 1 % low)", "mV", "{:.0f}", dropout(sim.x, sim.y), dropout(run.x, run.vout))
+        Metric(
+            f"Line regulation{at} ({LINE_REG_FIT_V[0]:g} to {LINE_REG_FIT_V[1]:g} V fit)",
+            "mV/V",
+            "{:.1f}",
+            line_reg_slope(sim.x, sim.y),
+            line_reg_slope(run.x, run.vout),
+        ),
+        Metric(
+            f"Dropout{at} (VOUT 1 % low)", "mV", "{:.0f}", dropout(sim.x, sim.y), dropout(run.x, run.vout)
+        ),
+    ]
+
+
+LINE_REG_FIT_V = (1.7, 1.9)  # line regulation: the slope of a straight-line fit over this VIN range (V)
+
+
+def line_reg_slope(vin: np.ndarray, vout: np.ndarray) -> Value:
+    """Line regulation (mV/V): the least-squares slope of VOUT against VIN over LINE_REG_FIT_V, the
+    points inside it as they are. n/a if the sweep has fewer than two points there."""
+    lo, hi = LINE_REG_FIT_V
+    sel = (vin >= lo - 1e-9) & (vin <= hi + 1e-9)
+    if sel.sum() < 2 or vin[sel].min() > lo + 0.01 or vin[sel].max() < hi - 0.01:
+        return Value(None)
+    return Value(float(np.polyfit(vin[sel], vout[sel], 1)[0]) * 1e3)
+
+
+def load_reg_change(i_load: np.ndarray, vout: np.ndarray, span_a: tuple[float, float]) -> tuple[Value, Value]:
+    """(VOUT at span_a's high load minus VOUT at its low load in mV, the output resistance -dV/dI in
+    Ω), VOUT interpolated between the sweep points around each load. n/a if the sweep doesn't span it."""
+    lo, hi = span_a
+    if i_load.min() > lo + 1e-9 or i_load.max() < hi - 1e-9:
+        return Value(None), Value(None)
+    order = np.argsort(i_load)
+    v_lo, v_hi = np.interp([lo, hi], i_load[order], vout[order])
+    dv = float(v_hi - v_lo)
+    return Value(dv * 1e3), Value(-dv / (hi - lo))
+
+
+def load_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """VOUT change (mV) and output resistance (Ω) by load_reg_change() on both, over the loads both
+    sweeps cover (the sim from 1 mA, the bench to just under 20 mA), so neither is extrapolated."""
+    span = (max(sim.x.min(), run.x.min()), min(sim.x.max(), run.x.max()))
+    if span[1] <= span[0]:
+        raise ReportInputError("load regulation: the sim and the measured sweep share no load range")
+    (sd, sr), (md, mr) = load_reg_change(sim.x, sim.y, span), load_reg_change(run.x, run.vout, span)
+    text = f"{span[0] * 1e3:.1f} → {span[1] * 1e3:.1f} mA"
+    return [
+        Metric(f"Load regulation, {text} (VOUT change)", "mV", "{:.2f}", sd, md),
+        Metric(f"Output resistance, {text}", "Ω", "{:.3f}", sr, mr),
+    ]
+
+
+def step_peak(t: np.ndarray, v: np.ndarray, window_s: tuple[float, float], direction: int) -> Value:
+    """The peak of one edge at t = 0 (s), in mV from the level before it: v's extreme over
+    (0, window end] in `direction` (-1: the drop, +1: the overshoot) minus the time-mean of v from
+    the window's start to the edge (trapezoids, so a sparse sim's samples count for the time they
+    span; the window's ends and the edge are interpolated in)."""
+    lo, hi = window_s
+    if t[0] > lo or t[-1] < hi:
+        raise ReportInputError(f"step_peak: the data ({t[0]:g} to {t[-1]:g} s) doesn't cover {window_s} s")
+    inner = (t > lo) & (t < hi)
+    t, v = np.r_[lo, t[inner], hi], np.r_[np.interp(lo, t, v), v[inner], np.interp(hi, t, v)]
+    before, after = t < 0, t >= 0
+    if not after.any() or lo >= 0:
+        raise ReportInputError("step_peak: the window needs time before and after the edge")
+    tb, vb = np.r_[t[before], 0.0], np.r_[v[before], np.interp(0.0, t, v)]  # up to the edge itself
+    pre = float(np.sum((vb[1:] + vb[:-1]) / 2 * np.diff(tb)) / (tb[-1] - tb[0]))
+    extreme = float(v[after].min() if direction < 0 else v[after].max())
+    return Value((extreme - pre) * 1e3)
+
+
+def transient_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Per edge, the drop or the overshoot (mV, signed) by step_peak() over the edge's main window
+    on both sides (the measured capture that covers it). load-tran: the load step up drops VOUT, the
+    step down overshoots; line-tran: the VIN step up overshoots, the step down drops."""
+    rows = []
+    for edge in EDGES:
+        window = spec.spans(edge)[0]
+        window_s = (window[0] * 1e-6, window[1] * 1e-6)
+        up = edge == "rising"
+        direction = (-1 if up else 1) if spec.kind == "load-tran" else (1 if up else -1)
+        word = "drop" if direction < 0 else "overshoot"
+        rows.append(
+            Metric(
+                f"{_edge_title(spec.kind, run, edge)}: {word}",
+                "mV",
+                "{:.2f}",
+                step_peak(*sim_edge(spec, sim, edge), window_s, direction),
+                step_peak(*capture_for(spec, run, edge, window), window_s, direction),
+            )
+        )
+    return rows
+
+
+def temp_drift(temp: np.ndarray, v: np.ndarray, t_range: tuple[float, float]) -> tuple[Value, Value]:
+    """(span in mV, drift in ppm/°C) of v over t_range (°C), endpoints interpolated. Drift by the box
+    method: span / (mean v x temperature range)."""
+    lo, hi = t_range
+    if temp.min() > lo + 1e-9 or temp.max() < hi - 1e-9:
+        return Value(None), Value(None)
+    order = np.argsort(temp)
+    t, y = temp[order], v[order]
+    inside = (t > lo) & (t < hi)
+    yy = np.r_[np.interp(lo, t, y), y[inside], np.interp(hi, t, y)]
+    span = float(yy.max() - yy.min())
+    return Value(span * 1e3), Value(span / (float(yy.mean()) * (hi - lo)) * 1e6)
+
+
+def temp_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Span (mV) and drift (ppm/°C) over the measured temperature range, by temp_drift() on both."""
+    t_range = (float(run.x.min()), float(run.x.max()))
+    (ss, sp), (ms, mp) = temp_drift(sim.x, sim.y, t_range), temp_drift(run.x, run.vout, t_range)
+    q = QUANTITY_TEX[spec.measured_signal]
+    over = f"{t_range[0]:.0f} to {t_range[1]:.0f} °C"
+    return [
+        Metric(f"{q} span, {over}", "mV", "{:.2f}", ss, ms),
+        Metric(f"{q} drift, {over} (box method)", "ppm/°C", "{:.0f}", sp, mp),
     ]
 
 
@@ -1559,6 +1732,14 @@ def summary_metrics(
         rows += enable_sine_metrics(*loaded[summary.enable_sine])
     for name in summary.line_regs():
         rows += line_reg_metrics(*loaded[name][1:])
+    if summary.load_reg is not None:
+        rows += load_reg_metrics(*loaded[summary.load_reg][1:])
+    if summary.load_tran is not None:
+        rows += transient_metrics(*loaded[summary.load_tran])
+    if summary.line_tran is not None:
+        rows += transient_metrics(*loaded[summary.line_tran])
+    if summary.temp is not None:
+        rows += temp_metrics(*loaded[summary.temp])
     if summary.psrr is not None:
         rows += psrr_metrics(*loaded[summary.psrr][1:], summary.psrr_freqs_hz)
     return rows
@@ -1578,6 +1759,20 @@ def save_summary(summary: SummarySpec, rows: list[Metric], sources: str, out_dir
         w.writerow(["metric", "unit", summary.sim_label, summary.measured_label])
         for r in rows:
             w.writerow([r.label, r.unit, r.sim.text(r.fmt), r.measured.text(r.fmt)])
+    with plt.rc_context(STYLE):
+        fig = summary_figure(summary, rows)
+        pdf, png = out_dir / f"{summary.name}.pdf", out_dir / f"{summary.name}.png"
+        fig.savefig(
+            pdf, metadata={"Title": summary.title or summary.name, "Subject": sources, "CreationDate": None}
+        )
+        fig.savefig(png, dpi=DPI, metadata={"Description": sources})
+    plt.close(fig)
+    return [path_csv, pdf, png]
+
+
+def summary_figure(summary: SummarySpec, rows: list[Metric]):
+    """The summary table as a figure, in the report's style; every column as wide as its text, so
+    nothing is cut off."""
     with plt.rc_context(STYLE):
         fig, ax = plt.subplots(figsize=(WIDTH_IN, 0.3 + 0.24 * (len(rows) + 1)), layout="constrained")
         ax.axis("off")
@@ -1604,13 +1799,32 @@ def save_summary(summary: SummarySpec, rows: list[Metric], sources: str, out_dir
                 cell.set_text_props(weight="bold", color=[INK, SIM_COLOR, MEASURED_COLOR][c])
         if summary.title:
             fig.suptitle(summary.title, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
-        pdf, png = out_dir / f"{summary.name}.pdf", out_dir / f"{summary.name}.png"
-        fig.savefig(
-            pdf, metadata={"Title": summary.title or summary.name, "Subject": sources, "CreationDate": None}
-        )
-        fig.savefig(png, dpi=DPI, metadata={"Description": sources})
-    plt.close(fig)
-    return [path_csv, pdf, png]
+        _fit_columns(fig, table)
+    return fig
+
+
+def _fit_columns(fig, table) -> None:
+    """Size each column to its widest text (header included) plus a small fixed padding, and share
+    what is left of the table's width equally; a row label that can't fit is an error."""
+    fig.draw_without_rendering()
+    fig.set_layout_engine("none")  # the layout is settled: keep the panel the size measured here
+    cells = table.get_celld()
+    ncols = 1 + max(c for _, c in cells)
+    total = sum(cells[0, c].get_window_extent().width for c in range(ncols))  # px, the whole table
+    pad_px = 6.0 * fig.dpi / 72.0  # 3 pt each side
+    need = [
+        max(cell.get_text().get_window_extent().width for (_, cc), cell in cells.items() if cc == c)
+        + 2 * pad_px
+        for c in range(ncols)
+    ]
+    spare = total - sum(need)
+    if spare < 0:
+        raise ReportInputError("summary: the table's text is too wide for the page")
+    widths = [(n + spare / ncols) / total for n in need]
+    table_width = sum(cells[0, k].get_width() for k in range(ncols))  # in axes units, before any change
+    for (_, c), cell in cells.items():
+        cell.set_width(widths[c] * table_width)
+        cell.PAD = pad_px / (widths[c] * total)  # padding as a fraction of the cell's width
 
 
 def sim_models(sim: SimCurve) -> frozenset[str] | None:
