@@ -1794,3 +1794,29 @@ def test_summary_table_has_the_iq_rows(tmp_path):
     assert by["Shutdown current, total input @ VIN 1.8 V"] == ["µA", "n/a", "1.90"]
     assert by["Shutdown current, BGR_VDD @ VIN 1.8 V"] == ["µA", "n/a", "< 0.08"]
     assert {f.stem for f in (tmp_path / "figures").glob("*.pdf")} == {"iq", "summary"}
+
+
+# --- PSRR without a sim (until it is exported) -------------------------------------------------
+def test_psrr_figure_draws_the_measurement_alone_when_there_is_no_sim(tmp_path):
+    s = psrr_spec(tmp_path, sim=None, sim_signal="/vout")
+    _, sim, run = mf.read_figure(s)
+    assert sim is None
+    (ax,) = mf.make_figure(s, sim, run).axes
+    lines = _data_lines(ax)
+    assert s.sim_label not in lines  # nothing drawn for the sim
+    assert lines[s.measured_label].get_ydata().tolist() == [26.8, 41.0, 53.9]  # as measured
+    assert ax.get_xscale() == "log"
+
+
+def test_psrr_without_a_sim_fills_the_table_with_na(tmp_path):
+    s = psrr_spec(tmp_path, sim=None, sim_signal="/vout")
+    p = tmp_path / "figures.toml"
+    p.write_text(
+        f'[[figure]]\nname = "psrr"\nkind = "psrr"\nmeasured = "{s.measured.name}"\n'
+        '[summary]\npsrr = "psrr"\npsrr_freqs_hz = [1e3, 1e4]\n'
+    )
+    assert mf.main(["--manifest", str(p)]) == 0
+    with (tmp_path / "figures" / "summary.csv").open(encoding="utf-8") as fh:
+        by = {r[0]: r[2:] for r in list(csv.reader(fh))[1:]}
+    assert by["PSRR @ 1 kHz"] == ["n/a", "41.0"]
+    assert by["PSRR @ 10 kHz"] == ["n/a", "53.9"]

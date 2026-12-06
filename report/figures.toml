@@ -33,6 +33,8 @@
 # kind = "psrr": sim is a frequency sweep (X in Hz, Y = PSRR in dB, e.g. the "PSRR:/vcc:/vout"
 # signal export_sims.ocn writes); measured is a psrr run (data.csv frequency_hz, psrr_db). Points
 # the bench flagged floor_limited are drawn hollow: they are lower bounds. sim_axis "shared" only.
+# sim is optional for psrr (as for iq): without one the measurement is drawn alone, and the summary's
+# sim column reads n/a.
 #
 # kind = "enable-sine": sim is a transient of the enable comparator under a sine; sim_signal is its
 # output (EN_OUT) and sim_input (required, this kind only) its input (EN_AIN). measured is an
@@ -162,6 +164,17 @@ zoom_x = [10, 65]              # the measured range, 13 to 60 °C
 sim_axis = "both"
 
 [[figure]]
+name = "psrr"
+kind = "psrr"
+title = "PSRR"
+measured = "../char_results/20261120-143925_JAFWAK_psrr"   # --meter sa: AD2 to 21.5 kHz, 8591E from 46.4 kHz
+# Once exported (PEX, TT; the psrr job in cadence/export_sims.ocn):
+# sim = "../sim_results/psrr.csv"
+# sim_signal = "PSRR:/vcc:/vout"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+
+[[figure]]
 name = "iq"
 kind = "iq"
 title = "Supply current"
@@ -190,4 +203,4 @@ load_tran = "load_tran"   # drop on the load step up, overshoot on the step down
 line_tran = "line_tran"   # overshoot on the VIN step up, drop on the step down
 temp = "temp"             # VREF span and drift over the measured range
 iq = "iq"                 # quiescent and shutdown current at 1.8 V (no sim yet: n/a)
-# psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md
+psrr = "psrr"             # PSRR at 100 Hz ... 1 MHz (no sim yet: n/a)

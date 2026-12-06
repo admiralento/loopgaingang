@@ -55,6 +55,8 @@ Kind = Literal[
     "iq",
 ]
 TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
+# Kinds that draw the measurement alone until their sim is exported (the sim column then reads n/a)
+SIM_OPTIONAL_KINDS = ("iq", "psrr")
 Quantity = Literal["vout", "vref", "iin"]
 Span = tuple[float, float]
 
@@ -148,7 +150,7 @@ class FigureSpec(BaseModel):
     kind: Kind
     title: str = ""
     sim: Path | None = Field(
-        None, description="the sim CSV; needed by every kind but iq (whose sims can come later)"
+        None, description="the sim CSV; needed by every kind but iq and psrr (whose sims can come later)"
     )
     sim_signal: str = Field("/vout", description="which signal of the sim export to plot")
     measured_signal: Quantity = Field(
@@ -213,7 +215,7 @@ class FigureSpec(BaseModel):
     @model_validator(mode="after")
     def _zoom(self) -> FigureSpec:
         if self.kind != "iq":
-            if self.sim is None:
+            if self.sim is None and self.kind not in SIM_OPTIONAL_KINDS:
                 raise ValueError(f"a {self.kind} figure needs a sim")
             if self.measured_rails or self.sim_disabled is not None:
                 raise ValueError("measured_rails and sim_disabled are for iq figures only")
@@ -1214,11 +1216,12 @@ def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     return fig, axes[0]
 
 
-def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun) -> None:
     """PSRR (dB) against frequency (Hz) on a log axis: the sim as a line, the measured points as
     markers. A point the bench flagged floor_limited (VOUT ripple at the meter's floor) is only a
     lower bound, so it is drawn hollow and named in the legend."""
-    ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
+    if sim is not None:  # None until the sim is exported: the measurement alone
+        ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     fl = run.floor_limited if len(run.floor_limited) else np.zeros(len(run.x), dtype=bool)
     marker = {"ms": 3.2, "mew": 0.5, "zorder": 3}
     ax.semilogx(
@@ -1418,7 +1421,7 @@ def _sine_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     return fig, [ax_t, ax_v]
 
 
-def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
+def make_figure(spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun):
     """The figure for one pair. DC: with zoom_x, the whole sweep (a) next to the zoom (b).
     Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it.
     enable-sine: one input cycle (a) next to the transfer curve (b)."""
@@ -1983,8 +1986,9 @@ def psrr_at(freq: np.ndarray, db: np.ndarray, f: float, floor: np.ndarray | None
     return Value(value)
 
 
-def psrr_metrics(sim: SimCurve, run: MeasuredRun, freqs: list[float]) -> list[Metric]:
-    """PSRR (dB) of the sim and the measured run at each frequency in freqs (Hz)."""
+def psrr_metrics(sim: SimCurve | None, run: MeasuredRun, freqs: list[float]) -> list[Metric]:
+    """PSRR (dB) of the sim and the measured run at each frequency in freqs (Hz); the sim's is n/a
+    while there is no sim."""
     out = []
     for f in freqs:
         name = f"{f / 1e6:g} MHz" if f >= 1e6 else f"{f / 1e3:g} kHz" if f >= 1e3 else f"{f:g} Hz"
@@ -1993,7 +1997,7 @@ def psrr_metrics(sim: SimCurve, run: MeasuredRun, freqs: list[float]) -> list[Me
                 f"PSRR @ {name}",
                 "dB",
                 "{:.1f}",
-                psrr_at(sim.x, sim.y, f),
+                psrr_at(sim.x, sim.y, f) if sim is not None else Value(None),
                 psrr_at(run.x, run.vout, f, run.floor_limited),
             )
         )
@@ -2141,9 +2145,12 @@ def model_report(loaded: list[tuple[FigureSpec, SimCurve]]) -> tuple[list[str], 
 
 
 def read_figure(spec: FigureSpec) -> tuple[FigureSpec, SimCurve | None, MeasuredRun | IqData]:
-    """One figure's inputs, read and checked: (spec, sim, run); iq: (spec, None, its IqData)."""
+    """One figure's inputs, read and checked: (spec, sim, run); iq: (spec, None, its IqData).
+    sim is None for a psrr figure without one (the measurement is drawn alone)."""
     if spec.kind == "iq":
         return spec, None, read_iq_for(spec)
+    if spec.sim is None:
+        return spec, None, read_run_for(spec)
     sim, run = read_sim_for(spec), read_run_for(spec)
     check_pair(spec, sim, run)
     return spec, sim, run
@@ -2166,13 +2173,14 @@ def build(
     sims: list[tuple[FigureSpec, SimCurve]] = []  # every sim read, for the model-library check
     for spec, sim, run in loaded:
         if spec.kind != "iq":
-            sims.append((spec, sim))
+            if sim is not None:  # a psrr figure may have none yet
+                sims.append((spec, sim))
             continue
         for path, s in ((spec.sim, run.sim_enabled), (spec.sim_disabled, run.sim_disabled)):
             if s is not None:
                 sims.append((spec.model_copy(update={"sim": path}), s))
     report, same = model_report(sims)
-    if same_models and not same:
+    if same_models and sims and not same:  # no sims at all: nothing to compare
         raise ReportInputError(
             "same_models: the sims don't all record the same model library\n" + "\n".join(report)
         )

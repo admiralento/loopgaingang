@@ -101,19 +101,9 @@ To get one library across the board in Cadence, put the model files in one place
 
 ### Still to export (PEX, TT)
 
-The committed sims are from Alek's maestro setup (PEX, TT). PSRR and the enable input current don't have a sim CSV yet. Their `exportJobs` lines are in `cadence/export_sims.ocn` (`psrr`, `en_iin`), commented out: set the history folder, export, copy to `sim_results/`, then add the figures and `psrr = "psrr"` in `[summary]`:
+The committed sims are from Alek's maestro setup (PEX, TT). PSRR, Iq and the enable input current don't have a sim CSV yet. The `psrr` and `iq` figures are already in `figures.toml`, drawn from the measurement alone (`psrr` and `iq` are the kinds that allow that), with their table rows reading "n/a" for the sim. Once the CSV is in `sim_results/`, uncomment their `sim` lines. The PSRR and enable input-current `exportJobs` lines are in `cadence/export_sims.ocn` (`psrr`, `en_iin`), commented out: set the history folder, export, copy to `sim_results/`. The input-current figure still needs adding:
 
 ```toml
-[[figure]]
-name = "psrr"
-kind = "psrr"
-title = "PSRR"
-sim = "../sim_results/psrr.csv"
-sim_signal = "PSRR:/vcc:/vout"
-measured = "../char_results/20261120-143925_JAFWAK_psrr"
-sim_label = "Simulation (tt)"
-measured_label = "Measured (JAFWAK)"
-
 [[figure]]
 name = "enable_iin"
 kind = "enable-startup"
