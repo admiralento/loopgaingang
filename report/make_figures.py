@@ -36,6 +36,8 @@ matplotlib.use("Agg")  # files only; works headless and on Windows
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.lines import Line2D
+from matplotlib.text import Annotation
 from matplotlib.ticker import MaxNLocator
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -43,9 +45,19 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = HERE / "figures.toml"
 
 Kind = Literal[
-    "load-reg", "line-reg", "temp-curve", "psrr", "load-tran", "line-tran", "enable-startup", "enable-sine"
+    "load-reg",
+    "line-reg",
+    "temp-curve",
+    "psrr",
+    "load-tran",
+    "line-tran",
+    "enable-startup",
+    "enable-sine",
+    "iq",
 ]
 TRANSIENT_KINDS = ("load-tran", "line-tran", "enable-startup")
+# Kinds that draw the measurement alone until their sim is exported (the sim column then reads n/a)
+SIM_OPTIONAL_KINDS = ("iq", "psrr")
 Quantity = Literal["vout", "vref", "iin"]
 Span = tuple[float, float]
 
@@ -55,9 +67,10 @@ DPI = 300
 INK = "#1a1a1a"
 INK_2 = "#4a4a4a"
 GRID = "#dddddd"
-# The same blue and orange as ldo_bench.plotting.SERIES, so the report matches the bench plots.
-MEASURED_COLOR = "#2a78d6"
-SIM_COLOR = "#eb6834"
+# Stanford's palette, as the slide deck's other plots: measured in Cardinal Red, simulation in
+# Lagunita teal. (The bench's own run plots, ldo_bench.plotting.SERIES, stay blue and orange.)
+MEASURED_COLOR = "#8c1515"
+SIM_COLOR = "#007c92"
 
 STYLE = {
     "figure.facecolor": "white",
@@ -104,6 +117,7 @@ X_LABELS: dict[str, str] = {
     "line-tran": "Time from the VIN step",
     "enable-startup": "Time from the enable edge",
     "enable-sine": "EN_AIN (V)",
+    "iq": r"$V_{IN}$ (V)",
 }
 # ldo-bench's edge names. load-tran: load step up (VOUT dips), load step down (VOUT rises).
 # line-tran: VIN step up (VOUT rises), VIN step down. enable-startup: enable on (VOUT rises from 0),
@@ -120,6 +134,10 @@ ZOOM_TITLES = {
     "temp-curve": ("(a) Simulated range", "(b) Measured range"),
 }
 ROW_HEIGHT_IN = 2.6  # transient figures: one row per edge
+# Kinds whose measured points are joined by a thin line (in x order), so the sweep reads as a curve.
+# The line is only a guide between real points: nothing is interpolated into the data.
+JOINED_KINDS = ("load-reg", "psrr")
+JOIN_LW = 1.0
 TICK_STEPS = [1, 2, 5, 10]  # ticks at 1-2-5 multiples only (no 2.5), so decimals match across figures
 
 
@@ -136,7 +154,9 @@ class FigureSpec(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$", description="output file name, without extension")
     kind: Kind
     title: str = ""
-    sim: Path
+    sim: Path | None = Field(
+        None, description="the sim CSV; needed by every kind but iq and psrr (whose sims can come later)"
+    )
     sim_signal: str = Field("/vout", description="which signal of the sim export to plot")
     measured_signal: Quantity = Field(
         "vout",
@@ -145,6 +165,14 @@ class FigureSpec(BaseModel):
         "plot psrr_db and leave this at its default",
     )
     measured: Path
+    measured_rails: list[Path] = Field(
+        default_factory=list,
+        description="iq only: more iq runs, each of one supply rail (series method, e.g. BGR_VDD), "
+        "drawn beside the total",
+    )
+    sim_disabled: Path | None = Field(
+        None, description="iq only: the sim CSV of the supply current with the LDO disabled"
+    )
     sim_label: str = "Simulation"
     measured_label: str = "Measured"
     zoom_x: tuple[float, float] | None = Field(
@@ -191,6 +219,18 @@ class FigureSpec(BaseModel):
 
     @model_validator(mode="after")
     def _zoom(self) -> FigureSpec:
+        if self.kind != "iq":
+            if self.sim is None and self.kind not in SIM_OPTIONAL_KINDS:
+                raise ValueError(f"a {self.kind} figure needs a sim")
+            if self.measured_rails or self.sim_disabled is not None:
+                raise ValueError("measured_rails and sim_disabled are for iq figures only")
+        else:
+            if (self.sim is not None or self.sim_disabled is not None) and self.sim_signal == "/vout":
+                raise ValueError("an iq sim needs sim_signal: the supply current's signal, not /vout")
+            if self.sim_axis != "shared":
+                raise ValueError("iq figures are drawn on a shared axis only (sim_axis = 'shared')")
+            if self.vout_range is not None:
+                raise ValueError("vout_range isn't used on iq figures (the axis is current)")
         if self.zoom_x is not None:
             if self.kind not in ZOOM_TITLES:
                 raise ValueError("zoom_x is for line-reg and temp-curve figures only")
@@ -266,6 +306,17 @@ def _expand(spec: FigureSpec) -> list[FigureSpec]:
 
 
 DEFAULT_PSRR_FREQS_HZ = (100.0, 1e3, 1e4, 1e5, 1e6)
+# [summary] keys that name one figure, and the kind that figure must be (line_reg may name several)
+SUMMARY_SOURCES = (
+    ("enable", "enable-startup"),
+    ("enable_sine", "enable-sine"),
+    ("psrr", "psrr"),
+    ("load_reg", "load-reg"),
+    ("load_tran", "load-tran"),
+    ("line_tran", "line-tran"),
+    ("temp", "temp-curve"),
+    ("iq", "iq"),
+)
 
 
 class SummarySpec(BaseModel):
@@ -295,6 +346,24 @@ class SummarySpec(BaseModel):
         description="an enable-sine figure: VT+, VT-, hysteresis and EN_OUT chatter (extra edges per switch)",
     )
     psrr: str | None = Field(None, description="a psrr figure: PSRR at each of psrr_freqs_hz")
+    load_reg: str | None = Field(
+        None,
+        description="a load-reg figure: VOUT change over the loads both sweeps cover, and the output resistance",
+    )
+    load_tran: str | None = Field(
+        None, description="a load-tran figure: the drop on the load step up, the overshoot on the step down"
+    )
+    line_tran: str | None = Field(
+        None, description="a line-tran figure: the overshoot on the VIN step up, the drop on the step down"
+    )
+    temp: str | None = Field(
+        None, description="a temp-curve figure: span over the measured range, and the drift (box method)"
+    )
+    iq: str | None = Field(
+        None,
+        description="an iq figure: quiescent (enabled) and shutdown (disabled) current of each run at "
+        "VIN = 1.8 V",
+    )
     psrr_freqs_hz: list[float] = Field(default_factory=lambda: list(DEFAULT_PSRR_FREQS_HZ), min_length=1)
 
     def line_regs(self) -> list[str]:
@@ -306,7 +375,7 @@ class SummarySpec(BaseModel):
     def sources(self) -> dict[str, str]:
         """{figure name: the kind it must be}, for the figures this table reads."""
         out = {name: "line-reg" for name in self.line_regs()}
-        for key, kind in (("enable", "enable-startup"), ("enable_sine", "enable-sine"), ("psrr", "psrr")):
+        for key, kind in SUMMARY_SOURCES:
             if getattr(self, key) is not None:
                 out[getattr(self, key)] = kind
         return out
@@ -314,7 +383,8 @@ class SummarySpec(BaseModel):
     @model_validator(mode="after")
     def _something(self) -> SummarySpec:
         if not self.sources():
-            raise ValueError("[summary] needs at least one of enable, enable_sine, line_reg, psrr")
+            keys = ", ".join(["line_reg"] + [k for k, _ in SUMMARY_SOURCES])
+            raise ValueError(f"[summary] needs at least one of {keys}")
         if any(not (math.isfinite(f) and f > 0) for f in self.psrr_freqs_hz):
             raise ValueError(f"psrr_freqs_hz must be frequencies > 0 Hz, got {self.psrr_freqs_hz}")
         return self
@@ -353,8 +423,8 @@ class Manifest(BaseModel):
                     raise ValueError(
                         f"[summary] needs {ref!r} to be a {kind} figure, it is {by_name[ref].kind}"
                     )
-                if by_name[ref].measured_signal != "vout":
-                    raise ValueError(f"[summary] needs {ref!r} to plot VOUT (measured_signal = 'vout')")
+                if by_name[ref].measured_signal == "iin":
+                    raise ValueError(f"[summary] needs {ref!r} to plot a voltage (VOUT or VREF), not IIN")
         return self
 
 
@@ -372,8 +442,19 @@ def read_manifest(path: Path) -> Manifest:
 def load_manifest(path: Path) -> list[FigureSpec]:
     """The manifest's figures ('both' expanded), with paths resolved against its folder."""
     base = path.resolve().parent
+
+    def at(p: Path | None) -> Path | None:
+        return None if p is None else base / p
+
     return [
-        f.model_copy(update={"sim": base / f.sim, "measured": base / f.measured})
+        f.model_copy(
+            update={
+                "sim": at(f.sim),
+                "sim_disabled": at(f.sim_disabled),
+                "measured": base / f.measured,
+                "measured_rails": [base / r for r in f.measured_rails],
+            }
+        )
         for f in read_manifest(path).figures()
     ]
 
@@ -551,13 +632,9 @@ def _read_json(path: Path) -> dict:
         raise ReportInputError(f"{path}: not valid JSON ({e})") from e
 
 
-def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
-    """Load a saved run for `kind`. Refuses invalid, partial and simulated runs, and other tests.
-
-    quantity: the measured column, "vout" (vout_v), "vref" (vref_v, temp-curve only) or "iin"
-    (iin_a from waveform_<edge>_iin.csv, enable-startup only). The run's values land in
-    MeasuredRun.vout (or its edges) either way. psrr runs always read psrr_db (dB).
-    """
+def _checked_run(folder: Path, kind: Kind) -> tuple[dict, dict]:
+    """(meta.json, summary.json) of a run folder. Refuses invalid, partial and simulated runs, and
+    runs of another test."""
     if not folder.is_dir():
         raise ReportInputError(f"no run folder at {folder}")
     for tag in ("_SIM", "_INVALID", "_PARTIAL"):
@@ -570,6 +647,17 @@ def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
         raise ReportInputError(f"{folder.name}: meta.json doesn't say it was measured (sim = false)")
     if summary.get("valid") is not True:
         raise ReportInputError(f"{folder.name}: not a valid run: {summary.get('issues')}")
+    return meta, summary
+
+
+def read_run(folder: Path, kind: Kind, quantity: str = "vout") -> MeasuredRun:
+    """Load a saved run for `kind`. Refuses invalid, partial and simulated runs, and other tests.
+
+    quantity: the measured column, "vout" (vout_v), "vref" (vref_v, temp-curve only) or "iin"
+    (iin_a from waveform_<edge>_iin.csv, enable-startup only). The run's values land in
+    MeasuredRun.vout (or its edges) either way. psrr runs always read psrr_db (dB).
+    """
+    meta, summary = _checked_run(folder, kind)
     if kind in TRANSIENT_KINDS:
         return _read_transient(folder, kind, summary, quantity)
     if kind == "enable-sine":
@@ -1133,15 +1221,24 @@ def _transient_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     return fig, axes[0]
 
 
-def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
+def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun) -> None:
     """PSRR (dB) against frequency (Hz) on a log axis: the sim as a line, the measured points as
     markers. A point the bench flagged floor_limited (VOUT ripple at the meter's floor) is only a
     lower bound, so it is drawn hollow and named in the legend."""
-    ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
+    if sim is not None:  # None until the sim is exported: the measurement alone
+        ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     fl = run.floor_limited if len(run.floor_limited) else np.zeros(len(run.x), dtype=bool)
+    # one line through every measured point, the floor-limited ones too, under the markers
+    ax.semilogx(run.x, run.vout, "-", color=MEASURED_COLOR, lw=JOIN_LW, zorder=2.5, label="_measured_join")
     marker = {"ms": 3.2, "mew": 0.5, "zorder": 3}
     ax.semilogx(
-        run.x[~fl], run.vout[~fl], "o", color=MEASURED_COLOR, mec="white", label=spec.measured_label, **marker
+        run.x[~fl],
+        run.vout[~fl],
+        "o",
+        color=MEASURED_COLOR,
+        mec=MEASURED_COLOR,
+        label=spec.measured_label,
+        **marker,
     )
     if fl.any():
         ax.semilogx(
@@ -1159,7 +1256,12 @@ def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> None:
     ax.set_ylabel(PSRR_LABEL)
     ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     ax.grid(True, which="major")
-    ax.legend(loc="best")
+    # the measured entry as drawn, marker and joining line together (they are two artists)
+    handles, labels = ax.get_legend_handles_labels()
+    i = labels.index(spec.measured_label)
+    handles[i] = Line2D([], [], marker="o", ls="-", lw=JOIN_LW, ms=3.2, color=MEASURED_COLOR)
+    # under the figure, as on the transient, temperature and iq figures: clear of the data
+    ax.figure.legend(handles, labels, loc="outside lower center", ncols=len(labels))
 
 
 def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float] | None) -> None:
@@ -1177,7 +1279,15 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
     if spec.sim_axis != "own":  # drawn first, so the legend reads simulation, then measured
         ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     ax.plot(
-        mx, my, "o", ms=3.2, color=MEASURED_COLOR, mec="white", mew=0.5, label=spec.measured_label, zorder=3
+        mx,
+        my,
+        "o-" if spec.kind in JOINED_KINDS else "o",
+        ms=3.2,
+        lw=JOIN_LW,
+        color=MEASURED_COLOR,
+        mec=MEASURED_COLOR,
+        label=spec.measured_label,
+        zorder=3,
     )
     ax.set_xlabel(X_LABELS[spec.kind])
     for axis in (ax.xaxis, ax.yaxis):
@@ -1252,7 +1362,25 @@ def _mark_dropout(ax, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float]
             va="top",
             fontsize=7.5,
             color=color,
+            bbox={"fc": "white", "ec": "none", "pad": 0.5, "alpha": 0.85},
+            zorder=5,
         )
+
+
+def _keep_inside(fig) -> None:
+    """Move any annotation that sticks out of its panel (into a right-hand axis's ticks, say) back
+    inside it, by the overflow. Runs last, once every panel has its final size."""
+    fig.draw_without_rendering()
+    pad = 2.0  # px
+    for ax in fig.axes:
+        for text in ax.texts:
+            if not isinstance(text, Annotation):
+                continue
+            box, panel = text.get_window_extent(), ax.bbox
+            dx = min(panel.x1 - pad - box.x1, 0.0) or max(panel.x0 + pad - box.x0, 0.0)
+            if dx:
+                x, y = text.xyann
+                text.xyann = (x + dx * 72.0 / fig.dpi, y)  # px -> points
 
 
 SINE_LOOP_HALF_V = 0.08  # enable-sine panel (b): at least this far (V) either side of the thresholds
@@ -1313,7 +1441,7 @@ def _sine_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
     return fig, [ax_t, ax_v]
 
 
-def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
+def make_figure(spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun):
     """The figure for one pair. DC: with zoom_x, the whole sweep (a) next to the zoom (b).
     Transients: one row per edge, its window_us and (with zoom_us) the zoom next to it.
     enable-sine: one input cycle (a) next to the transfer curve (b)."""
@@ -1351,6 +1479,7 @@ def make_figure(spec: FigureSpec, sim: SimCurve, run: MeasuredRun):
             fig.suptitle(heading, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
         while _PENDING_LABELS:  # own-axis offset labels, now that every panel has its final size
             _PENDING_LABELS.pop(0)()
+        _keep_inside(fig)
     return fig
 
 
@@ -1358,13 +1487,236 @@ def save(fig, spec: FigureSpec, out_dir: Path) -> list[Path]:
     """<name>.pdf and <name>.png in out_dir. The PDF records its sources and no creation date,
     so regenerating unchanged data gives an identical file (no spurious git diffs)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    source = f"sim: {spec.sim.name}; measured: {spec.measured.name}"
+    sims = ", ".join(p.name for p in (spec.sim, spec.sim_disabled) if p is not None) or "none"
+    runs = ", ".join(p.name for p in [spec.measured, *spec.measured_rails])
+    source = f"sim: {sims}; measured: {runs}"
     pdf, png = out_dir / f"{spec.name}.pdf", out_dir / f"{spec.name}.png"
     with plt.rc_context(STYLE):
         fig.savefig(pdf, metadata={"Title": spec.title or spec.name, "Subject": source, "CreationDate": None})
         fig.savefig(png, dpi=DPI, metadata={"Description": source})
     plt.close(fig)
     return [pdf, png]
+
+
+# --- Iq: quiescent and shutdown current ---------------------------------------------------------
+# Each rail's name on the figure and in the table. "en" (EN_VDD) isn't here: that option was removed
+# from ldo-bench (its ~0.3 nA is under the DMM's count) and enable-current measures it.
+IQ_RAILS = {"total": "Total input", "bgr": "BGR_VDD", "ota": "OTA_VDD", "vdd": "VDD"}
+# One colour per run: the total in the measured colour, each rail in another Stanford colour
+# (Poppy, Plum, Brown). The simulation keeps SIM_COLOR.
+IQ_COLORS = {"total": MEASURED_COLOR, "bgr": "#e98300", "ota": "#620059", "vdd": "#5d4b3c"}
+IQ_STATES = ("enabled", "disabled")
+IQ_TITLES = {"enabled": "(a) Enabled (quiescent)", "disabled": "(b) Disabled (shutdown)"}
+IQ_VIN_V = 1.8  # the summary table's currents are at this VIN (V)
+UA = 1e6  # A -> µA
+
+
+@dataclass(frozen=True)
+class IqState:
+    """One state's sweep of an iq run: VIN (V), the current (A) and whether each reading was under
+    the DMM's floor (then it is only an upper bound), sorted by VIN."""
+
+    vin: np.ndarray
+    current: np.ndarray
+    below_floor: np.ndarray
+
+
+@dataclass(frozen=True)
+class IqRun:
+    """A valid, measured iq run: which rail it measured, the DMM floor (A) and each state's sweep."""
+
+    folder: Path
+    rail: str
+    floor_a: float
+    states: dict[str, IqState]
+
+
+@dataclass(frozen=True)
+class IqData:
+    """An iq figure's inputs: the total-input run, the single-rail runs, and the sims if given
+    (supply current in A against VIN in V, LDO enabled / disabled)."""
+
+    total: IqRun
+    rails: list[IqRun]
+    sim_enabled: SimCurve | None = None
+    sim_disabled: SimCurve | None = None
+
+    def runs(self) -> list[IqRun]:
+        return [self.total, *self.rails]
+
+
+def read_iq_run(folder: Path) -> IqRun:
+    """Load a saved iq run (data.csv: state, vin_v, current_a, below_floor). Refuses what read_run
+    refuses, EN_VDD runs, and runs without both an enabled and a disabled sweep."""
+    _, summary = _checked_run(folder, "iq")
+    rail, floor = summary.get("rail"), summary.get("floor_a")
+    if rail not in IQ_RAILS:
+        raise ReportInputError(
+            f"{folder.name}: rail {rail!r}; the figure takes {', '.join(IQ_RAILS)} (EN_VDD is enable-current's)"
+            if rail == "en"
+            else f"{folder.name}: rail {rail!r} isn't one of {', '.join(IQ_RAILS)}"
+        )
+    if not isinstance(floor, int | float) or not math.isfinite(floor) or floor <= 0:
+        raise ReportInputError(f"{folder.name}/summary.json: needs floor_a, the DMM floor in A")
+    try:
+        with (folder / "data.csv").open(newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+    except FileNotFoundError as e:
+        raise ReportInputError(f"missing data.csv in {folder}") from e
+    states = {}
+    for state in IQ_STATES:
+        mine = [r for r in rows if r.get("state") == state]
+        try:
+            vin = np.array([float(r["vin_v"]) for r in mine])
+            cur = np.array([float(r["current_a"]) for r in mine])
+            flags = [r["below_floor"].strip() for r in mine]
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            raise ReportInputError(
+                f"{folder.name}/data.csv: needs numeric vin_v and current_a, and below_floor ({e})"
+            ) from e
+        if any(f not in ("True", "False") for f in flags):
+            raise ReportInputError(f"{folder.name}/data.csv: below_floor must be True or False on every row")
+        if len(vin) < 2 or not (np.all(np.isfinite(vin)) and np.all(np.isfinite(cur))):
+            raise ReportInputError(f"{folder.name}/data.csv: needs at least two finite {state} points")
+        order = np.argsort(vin, kind="stable")
+        states[state] = IqState(vin[order], cur[order], np.array([f == "True" for f in flags])[order])
+    return IqRun(folder, rail, float(floor), states)
+
+
+def _read_iq_sim(path: Path | None, signal: str) -> SimCurve | None:
+    if path is None:
+        return None
+    sim = read_sim_csv(path, signal)
+    if sim.x.min() < 0 or sim.x.max() > 10:
+        raise ReportInputError(f"{path.name}: X should be VIN in V, got {sim.x.min():g} to {sim.x.max():g}")
+    if np.max(np.abs(sim.y)) > 0.1:
+        raise ReportInputError(
+            f"{path.name}: Y should be the supply current in A, goes to {np.max(np.abs(sim.y)):g}"
+        )
+    return sim
+
+
+def read_iq_for(spec: FigureSpec) -> IqData:
+    """The iq figure's runs and sims, checked: `measured` is the total input current, each of
+    `measured_rails` one rail, no rail twice."""
+    total = read_iq_run(spec.measured)
+    if total.rail != "total":
+        raise ReportInputError(
+            f"{spec.measured.name}: measured must be the total input current (rail 'total'), "
+            f"it is {total.rail!r}; put single rails in measured_rails"
+        )
+    rails = [read_iq_run(p) for p in spec.measured_rails]
+    for r in rails:
+        if r.rail == "total":
+            raise ReportInputError(f"{r.folder.name}: measured_rails takes runs of one rail, not the total")
+    names = [r.rail for r in rails]
+    if len(set(names)) != len(names):
+        raise ReportInputError(f"{spec.name}: measured_rails has a rail twice ({', '.join(names)})")
+    return IqData(
+        total,
+        rails,
+        _read_iq_sim(spec.sim, spec.sim_signal),
+        _read_iq_sim(spec.sim_disabled, spec.sim_signal),
+    )
+
+
+def make_iq_figure(spec: FigureSpec, data: IqData):
+    """Two panels against VIN, in µA: (a) enabled, (b) disabled. Every run as measured (the total,
+    then each rail); a reading under the DMM floor is drawn hollow at the floor (an upper bound),
+    never as a number. The sims, when given, on their panel."""
+    with plt.rc_context(STYLE):
+        fig, axes = plt.subplots(1, 2, figsize=(WIDTH_IN, HEIGHT_IN), layout="constrained")
+        handles: dict[str, object] = {}
+        for ax, state in zip(axes, IQ_STATES, strict=True):
+            sim = data.sim_enabled if state == "enabled" else data.sim_disabled
+            if sim is not None:
+                (h,) = ax.plot(sim.x, sim.y * UA, color=SIM_COLOR, label=spec.sim_label, zorder=2)
+                handles.setdefault(spec.sim_label, h)
+            for run in data.runs():
+                st, label, color = run.states[state], IQ_RAILS[run.rail], IQ_COLORS[run.rail]
+                ok = ~st.below_floor
+                if ok.any():
+                    (h,) = ax.plot(
+                        st.vin[ok],
+                        st.current[ok] * UA,
+                        "o-",
+                        color=color,
+                        ms=3.2,
+                        lw=1.2,
+                        label=label,
+                        zorder=3,
+                    )
+                    handles.setdefault(label, h)
+                if st.below_floor.any():
+                    n = int(st.below_floor.sum())
+                    (h,) = ax.plot(
+                        st.vin[st.below_floor],
+                        [run.floor_a * UA] * n,
+                        "v",
+                        mfc="white",
+                        mec=color,
+                        mew=0.9,
+                        ms=4,
+                        ls="none",
+                        label=f"{label}, under the DMM floor",
+                        zorder=3,
+                    )
+                    handles.setdefault(label, h)
+            ax.set_xlabel(X_LABELS["iq"])
+            ax.set_ylabel(r"Supply current (µA)")
+            ax.set_ylim(bottom=0)
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
+            ax.set_title(IQ_TITLES[state], fontweight="normal")
+        proxies = list(handles.values())
+        names = list(handles)
+        if any(r.states[s].below_floor.any() for r in data.runs() for s in IQ_STATES):
+            proxies.append(axes[0].plot([], [], "v", mfc="white", mec=INK_2, mew=0.9, ms=4, ls="none")[0])
+            names.append("under the DMM floor (an upper bound)")
+        fig.legend(proxies, names, loc="outside lower center", ncols=min(len(names), 4))
+        heading = "  ·  ".join(t for t in (spec.title, spec.measured_label, "no load") if t)
+        fig.suptitle(heading, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
+        _keep_inside(fig)
+    return fig
+
+
+def current_at(st: IqState, floor_a: float, vin: float) -> Value:
+    """The current (µA) at vin, linear between the two sweep points around it; None outside the
+    sweep. If either of those points is under the DMM floor, an upper bound ("<"): the
+    interpolation with those points at the floor."""
+    if not st.vin.min() <= vin <= st.vin.max():
+        return Value(None)
+    i = int(np.searchsorted(st.vin, vin))
+    near = slice(i, i + 1) if st.vin[min(i, len(st.vin) - 1)] == vin else slice(max(i - 1, 0), i + 1)
+    if st.below_floor[near].any():
+        capped = np.where(st.below_floor, floor_a, st.current)
+        return Value(float(np.interp(vin, st.vin, capped)) * UA, "<")
+    return Value(float(np.interp(vin, st.vin, st.current)) * UA)
+
+
+def _sim_current_at(sim: SimCurve | None, vin: float) -> Value:
+    if sim is None or not sim.x.min() <= vin <= sim.x.max():
+        return Value(None)
+    return Value(float(np.interp(vin, sim.x, sim.y)) * UA)
+
+
+def iq_metrics(data: IqData) -> list[Metric]:
+    """Quiescent (enabled) and shutdown (disabled) current at IQ_VIN_V, for every run: the total
+    first, then each rail. The sim column is the total's sims; n/a for the rails."""
+    rows = []
+    for state, what, fmt in (("enabled", "Quiescent", "{:.1f}"), ("disabled", "Shutdown", "{:.2f}")):
+        sim = data.sim_enabled if state == "enabled" else data.sim_disabled
+        for run in data.runs():
+            name = "total input" if run.rail == "total" else IQ_RAILS[run.rail]
+            rows.append(
+                Metric(
+                    f"{what} current, {name} @ VIN {IQ_VIN_V:g} V",
+                    "µA",
+                    fmt,
+                    _sim_current_at(sim, IQ_VIN_V) if run.rail == "total" else Value(None),
+                    current_at(run.states[state], run.floor_a, IQ_VIN_V),
+                )
+            )
+    return rows
 
 
 # --- Summary table ------------------------------------------------------------------------------
@@ -1428,6 +1780,13 @@ def enable_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Me
         raise ReportInputError(f"{spec.name}: the measured EN-off capture has no samples before the edge")
     v_on_meas = float(np.mean(fv[ft < 0]))
     return [
+        Metric(
+            "Start-up delay (EN to 10 % VOUT)",
+            "ms",
+            "{:.2f}",
+            _edge_time(sim.x - t_on, sim.y, 0.10 * v_on_sim, rising=True),
+            _edge_time(rt, rv, 0.10 * v_on_meas, rising=True),
+        ),
         Metric(
             "Start-up time (EN to 99 % VOUT)",
             "ms",
@@ -1513,7 +1872,123 @@ def line_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
     load = run.summary.get("i_load_a")
     at = f" @ {load * 1e3:.0f} mA" if isinstance(load, int | float) else ""
     return [
-        Metric(f"Dropout{at} (VOUT 1 % low)", "mV", "{:.0f}", dropout(sim.x, sim.y), dropout(run.x, run.vout))
+        Metric(
+            f"Line regulation{at} ({LINE_REG_FIT_V[0]:g} to {LINE_REG_FIT_V[1]:g} V fit)",
+            "mV/V",
+            "{:.1f}",
+            line_reg_slope(sim.x, sim.y),
+            line_reg_slope(run.x, run.vout),
+        ),
+        Metric(
+            f"Dropout{at} (VOUT 1 % low)", "mV", "{:.0f}", dropout(sim.x, sim.y), dropout(run.x, run.vout)
+        ),
+    ]
+
+
+LINE_REG_FIT_V = (1.7, 1.9)  # line regulation: the slope of a straight-line fit over this VIN range (V)
+
+
+def line_reg_slope(vin: np.ndarray, vout: np.ndarray) -> Value:
+    """Line regulation (mV/V): the least-squares slope of VOUT against VIN over LINE_REG_FIT_V, the
+    points inside it as they are. n/a if the sweep has fewer than two points there."""
+    lo, hi = LINE_REG_FIT_V
+    sel = (vin >= lo - 1e-9) & (vin <= hi + 1e-9)
+    if sel.sum() < 2 or vin[sel].min() > lo + 0.01 or vin[sel].max() < hi - 0.01:
+        return Value(None)
+    return Value(float(np.polyfit(vin[sel], vout[sel], 1)[0]) * 1e3)
+
+
+def load_reg_change(i_load: np.ndarray, vout: np.ndarray, span_a: tuple[float, float]) -> tuple[Value, Value]:
+    """(VOUT at span_a's high load minus VOUT at its low load in mV, the output resistance -dV/dI in
+    Ω), VOUT interpolated between the sweep points around each load. n/a if the sweep doesn't span it."""
+    lo, hi = span_a
+    if i_load.min() > lo + 1e-9 or i_load.max() < hi - 1e-9:
+        return Value(None), Value(None)
+    order = np.argsort(i_load)
+    v_lo, v_hi = np.interp([lo, hi], i_load[order], vout[order])
+    dv = float(v_hi - v_lo)
+    return Value(dv * 1e3), Value(-dv / (hi - lo))
+
+
+def load_reg_metrics(sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """VOUT change (mV) and output resistance (Ω) by load_reg_change() on both, over the loads both
+    sweeps cover (the sim from 1 mA, the bench to just under 20 mA), so neither is extrapolated."""
+    span = (max(sim.x.min(), run.x.min()), min(sim.x.max(), run.x.max()))
+    if span[1] <= span[0]:
+        raise ReportInputError("load regulation: the sim and the measured sweep share no load range")
+    (sd, sr), (md, mr) = load_reg_change(sim.x, sim.y, span), load_reg_change(run.x, run.vout, span)
+    text = f"{span[0] * 1e3:.1f} → {span[1] * 1e3:.1f} mA"
+    return [
+        Metric(f"Load regulation, {text} (VOUT change)", "mV", "{:.2f}", sd, md),
+        Metric(f"Output resistance, {text}", "Ω", "{:.3f}", sr, mr),
+    ]
+
+
+def step_peak(t: np.ndarray, v: np.ndarray, window_s: tuple[float, float], direction: int) -> Value:
+    """The peak of one edge at t = 0 (s), in mV from the level before it: v's extreme over
+    (0, window end] in `direction` (-1: the drop, +1: the overshoot) minus the time-mean of v from
+    the window's start to the edge (trapezoids, so a sparse sim's samples count for the time they
+    span; the window's ends and the edge are interpolated in)."""
+    lo, hi = window_s
+    if t[0] > lo or t[-1] < hi:
+        raise ReportInputError(f"step_peak: the data ({t[0]:g} to {t[-1]:g} s) doesn't cover {window_s} s")
+    inner = (t > lo) & (t < hi)
+    t, v = np.r_[lo, t[inner], hi], np.r_[np.interp(lo, t, v), v[inner], np.interp(hi, t, v)]
+    before, after = t < 0, t >= 0
+    if not after.any() or lo >= 0:
+        raise ReportInputError("step_peak: the window needs time before and after the edge")
+    tb, vb = np.r_[t[before], 0.0], np.r_[v[before], np.interp(0.0, t, v)]  # up to the edge itself
+    pre = float(np.sum((vb[1:] + vb[:-1]) / 2 * np.diff(tb)) / (tb[-1] - tb[0]))
+    extreme = float(v[after].min() if direction < 0 else v[after].max())
+    return Value((extreme - pre) * 1e3)
+
+
+def transient_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Per edge, the drop or the overshoot (mV, signed) by step_peak() over the edge's main window
+    on both sides (the measured capture that covers it). load-tran: the load step up drops VOUT, the
+    step down overshoots; line-tran: the VIN step up overshoots, the step down drops."""
+    rows = []
+    for edge in EDGES:
+        window = spec.spans(edge)[0]
+        window_s = (window[0] * 1e-6, window[1] * 1e-6)
+        up = edge == "rising"
+        direction = (-1 if up else 1) if spec.kind == "load-tran" else (1 if up else -1)
+        word = "drop" if direction < 0 else "overshoot"
+        rows.append(
+            Metric(
+                f"{_edge_title(spec.kind, run, edge)}: {word}",
+                "mV",
+                "{:.2f}",
+                step_peak(*sim_edge(spec, sim, edge), window_s, direction),
+                step_peak(*capture_for(spec, run, edge, window), window_s, direction),
+            )
+        )
+    return rows
+
+
+def temp_drift(temp: np.ndarray, v: np.ndarray, t_range: tuple[float, float]) -> tuple[Value, Value]:
+    """(span in mV, drift in ppm/°C) of v over t_range (°C), endpoints interpolated. Drift by the box
+    method: span / (mean v x temperature range)."""
+    lo, hi = t_range
+    if temp.min() > lo + 1e-9 or temp.max() < hi - 1e-9:
+        return Value(None), Value(None)
+    order = np.argsort(temp)
+    t, y = temp[order], v[order]
+    inside = (t > lo) & (t < hi)
+    yy = np.r_[np.interp(lo, t, y), y[inside], np.interp(hi, t, y)]
+    span = float(yy.max() - yy.min())
+    return Value(span * 1e3), Value(span / (float(yy.mean()) * (hi - lo)) * 1e6)
+
+
+def temp_metrics(spec: FigureSpec, sim: SimCurve, run: MeasuredRun) -> list[Metric]:
+    """Span (mV) and drift (ppm/°C) over the measured temperature range, by temp_drift() on both."""
+    t_range = (float(run.x.min()), float(run.x.max()))
+    (ss, sp), (ms, mp) = temp_drift(sim.x, sim.y, t_range), temp_drift(run.x, run.vout, t_range)
+    q = QUANTITY_TEX[spec.measured_signal]
+    over = f"{t_range[0]:.0f} to {t_range[1]:.0f} °C"
+    return [
+        Metric(f"{q} span, {over}", "mV", "{:.2f}", ss, ms),
+        Metric(f"{q} drift, {over} (box method)", "ppm/°C", "{:.0f}", sp, mp),
     ]
 
 
@@ -1531,8 +2006,9 @@ def psrr_at(freq: np.ndarray, db: np.ndarray, f: float, floor: np.ndarray | None
     return Value(value)
 
 
-def psrr_metrics(sim: SimCurve, run: MeasuredRun, freqs: list[float]) -> list[Metric]:
-    """PSRR (dB) of the sim and the measured run at each frequency in freqs (Hz)."""
+def psrr_metrics(sim: SimCurve | None, run: MeasuredRun, freqs: list[float]) -> list[Metric]:
+    """PSRR (dB) of the sim and the measured run at each frequency in freqs (Hz); the sim's is n/a
+    while there is no sim."""
     out = []
     for f in freqs:
         name = f"{f / 1e6:g} MHz" if f >= 1e6 else f"{f / 1e3:g} kHz" if f >= 1e3 else f"{f:g} Hz"
@@ -1541,16 +2017,14 @@ def psrr_metrics(sim: SimCurve, run: MeasuredRun, freqs: list[float]) -> list[Me
                 f"PSRR @ {name}",
                 "dB",
                 "{:.1f}",
-                psrr_at(sim.x, sim.y, f),
+                psrr_at(sim.x, sim.y, f) if sim is not None else Value(None),
                 psrr_at(run.x, run.vout, f, run.floor_limited),
             )
         )
     return out
 
 
-def summary_metrics(
-    summary: SummarySpec, loaded: dict[str, tuple[FigureSpec, SimCurve, MeasuredRun]]
-) -> list[Metric]:
+def summary_metrics(summary: SummarySpec, loaded: dict[str, tuple]) -> list[Metric]:
     """Every row of the summary table, from the figures it names (already read and checked)."""
     rows: list[Metric] = []
     if summary.enable is not None:
@@ -1559,8 +2033,18 @@ def summary_metrics(
         rows += enable_sine_metrics(*loaded[summary.enable_sine])
     for name in summary.line_regs():
         rows += line_reg_metrics(*loaded[name][1:])
+    if summary.load_reg is not None:
+        rows += load_reg_metrics(*loaded[summary.load_reg][1:])
+    if summary.load_tran is not None:
+        rows += transient_metrics(*loaded[summary.load_tran])
+    if summary.line_tran is not None:
+        rows += transient_metrics(*loaded[summary.line_tran])
+    if summary.temp is not None:
+        rows += temp_metrics(*loaded[summary.temp])
     if summary.psrr is not None:
         rows += psrr_metrics(*loaded[summary.psrr][1:], summary.psrr_freqs_hz)
+    if summary.iq is not None:
+        rows += iq_metrics(loaded[summary.iq][2])
     return rows
 
 
@@ -1578,6 +2062,20 @@ def save_summary(summary: SummarySpec, rows: list[Metric], sources: str, out_dir
         w.writerow(["metric", "unit", summary.sim_label, summary.measured_label])
         for r in rows:
             w.writerow([r.label, r.unit, r.sim.text(r.fmt), r.measured.text(r.fmt)])
+    with plt.rc_context(STYLE):
+        fig = summary_figure(summary, rows)
+        pdf, png = out_dir / f"{summary.name}.pdf", out_dir / f"{summary.name}.png"
+        fig.savefig(
+            pdf, metadata={"Title": summary.title or summary.name, "Subject": sources, "CreationDate": None}
+        )
+        fig.savefig(png, dpi=DPI, metadata={"Description": sources})
+    plt.close(fig)
+    return [path_csv, pdf, png]
+
+
+def summary_figure(summary: SummarySpec, rows: list[Metric]):
+    """The summary table as a figure, in the report's style; every column as wide as its text, so
+    nothing is cut off."""
     with plt.rc_context(STYLE):
         fig, ax = plt.subplots(figsize=(WIDTH_IN, 0.3 + 0.24 * (len(rows) + 1)), layout="constrained")
         ax.axis("off")
@@ -1604,13 +2102,32 @@ def save_summary(summary: SummarySpec, rows: list[Metric], sources: str, out_dir
                 cell.set_text_props(weight="bold", color=[INK, SIM_COLOR, MEASURED_COLOR][c])
         if summary.title:
             fig.suptitle(summary.title, x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
-        pdf, png = out_dir / f"{summary.name}.pdf", out_dir / f"{summary.name}.png"
-        fig.savefig(
-            pdf, metadata={"Title": summary.title or summary.name, "Subject": sources, "CreationDate": None}
-        )
-        fig.savefig(png, dpi=DPI, metadata={"Description": sources})
-    plt.close(fig)
-    return [path_csv, pdf, png]
+        _fit_columns(fig, table)
+    return fig
+
+
+def _fit_columns(fig, table) -> None:
+    """Size each column to its widest text (header included) plus a small fixed padding, and share
+    what is left of the table's width equally; a row label that can't fit is an error."""
+    fig.draw_without_rendering()
+    fig.set_layout_engine("none")  # the layout is settled: keep the panel the size measured here
+    cells = table.get_celld()
+    ncols = 1 + max(c for _, c in cells)
+    total = sum(cells[0, c].get_window_extent().width for c in range(ncols))  # px, the whole table
+    pad_px = 6.0 * fig.dpi / 72.0  # 3 pt each side
+    need = [
+        max(cell.get_text().get_window_extent().width for (_, cc), cell in cells.items() if cc == c)
+        + 2 * pad_px
+        for c in range(ncols)
+    ]
+    spare = total - sum(need)
+    if spare < 0:
+        raise ReportInputError("summary: the table's text is too wide for the page")
+    widths = [(n + spare / ncols) / total for n in need]
+    table_width = sum(cells[0, k].get_width() for k in range(ncols))  # in axes units, before any change
+    for (_, c), cell in cells.items():
+        cell.set_width(widths[c] * table_width)
+        cell.PAD = pad_px / (widths[c] * total)  # padding as a fraction of the cell's width
 
 
 def sim_models(sim: SimCurve) -> frozenset[str] | None:
@@ -1647,6 +2164,18 @@ def model_report(loaded: list[tuple[FigureSpec, SimCurve]]) -> tuple[list[str], 
     return lines, len(groups) == 1 and None not in groups
 
 
+def read_figure(spec: FigureSpec) -> tuple[FigureSpec, SimCurve | None, MeasuredRun | IqData]:
+    """One figure's inputs, read and checked: (spec, sim, run); iq: (spec, None, its IqData).
+    sim is None for a psrr figure without one (the measurement is drawn alone)."""
+    if spec.kind == "iq":
+        return spec, None, read_iq_for(spec)
+    if spec.sim is None:
+        return spec, None, read_run_for(spec)
+    sim, run = read_sim_for(spec), read_run_for(spec)
+    check_pair(spec, sim, run)
+    return spec, sim, run
+
+
 def build(
     specs: list[FigureSpec],
     out_dir: Path,
@@ -1660,13 +2189,18 @@ def build(
     Returns the files written and the model-library report. same_models: refuse (nothing written)
     unless every sim records the same model library.
     """
-    loaded = []
-    for spec in specs:
-        sim, run = read_sim_for(spec), read_run_for(spec)
-        check_pair(spec, sim, run)
-        loaded.append((spec, sim, run))
-    report, same = model_report([(spec, sim) for spec, sim, _ in loaded])
-    if same_models and not same:
+    loaded = [read_figure(spec) for spec in specs]
+    sims: list[tuple[FigureSpec, SimCurve]] = []  # every sim read, for the model-library check
+    for spec, sim, run in loaded:
+        if spec.kind != "iq":
+            if sim is not None:  # a psrr figure may have none yet
+                sims.append((spec, sim))
+            continue
+        for path, s in ((spec.sim, run.sim_enabled), (spec.sim_disabled, run.sim_disabled)):
+            if s is not None:
+                sims.append((spec.model_copy(update={"sim": path}), s))
+    report, same = model_report(sims)
+    if same_models and sims and not same:  # no sims at all: nothing to compare
         raise ReportInputError(
             "same_models: the sims don't all record the same model library\n" + "\n".join(report)
         )
@@ -1681,10 +2215,15 @@ def build(
         rows = summary_metrics(summary, by_name)
     written = []
     for spec, sim, run in loaded:
-        written += save(make_figure(spec, sim, run), spec, out_dir)
+        fig = make_iq_figure(spec, run) if spec.kind == "iq" else make_figure(spec, sim, run)
+        written += save(fig, spec, out_dir)
     if summary is not None:
         by_name = {spec.name: spec for spec, _, _ in loaded}
-        sources = "; ".join(f"{by_name[n].sim.name} vs {by_name[n].measured.name}" for n in summary.sources())
+
+        def pair(s: FigureSpec) -> str:
+            return f"{s.sim.name if s.sim is not None else 'no sim'} vs {s.measured.name}"
+
+        sources = "; ".join(pair(by_name[n]) for n in summary.sources())
         written += save_summary(summary, rows, sources, out_dir)
     return written, report
 

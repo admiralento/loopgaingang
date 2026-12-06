@@ -1,4 +1,5 @@
 metric,unit,Simulation (tt),Measured (JAFWAK)
+Start-up delay (EN to 10 % VOUT),ms,2.32,0.28
 Start-up time (EN to 99 % VOUT),ms,6.00,2.25
 Shutdown time (EN to 10 % VOUT),ms,4.99,5.30
 "VOUT, enabled",V,1.203,1.196
@@ -6,5 +7,26 @@ Shutdown time (EN to 10 % VOUT),ms,4.99,5.30
 "Threshold falling, VT−",mV,794.1,832.4
 Hysteresis (VT+ − VT−),mV,0.6,11.9
 "Output chatter (extra EN_OUT edges per switch, bench at 2 MS/s)",,14.0,0.0
+Line regulation @ 1 mA (1.7 to 1.9 V fit),mV/V,46.8,46.9
 Dropout @ 1 mA (VOUT 1 % low),mV,374,409
+Line regulation @ 20 mA (1.7 to 1.9 V fit),mV/V,48.6,49.2
 Dropout @ 20 mA (VOUT 1 % low),mV,433,473
+"Load regulation, 1.0 → 19.9 mA (VOUT change)",mV,−2.18,−4.13
+"Output resistance, 1.0 → 19.9 mA",Ω,0.115,0.219
+"Load step up, 1 → 20 mA: drop",mV,−12.41,−6.92
+"Load step down, 20 → 1 mA: overshoot",mV,9.87,6.31
+"$V_{IN}$ step up, 1.75 → 1.85 V: overshoot",mV,4.78,4.69
+"$V_{IN}$ step down, 1.85 → 1.75 V: drop",mV,−4.76,−4.65
+"$V_{REF}$ span, 13 to 60 °C",mV,3.67,1.62
+"$V_{REF}$ drift, 13 to 60 °C (box method)",ppm/°C,65,29
+PSRR @ 100 Hz,dB,n/a,26.8
+PSRR @ 1 kHz,dB,n/a,35.4
+PSRR @ 10 kHz,dB,n/a,53.9
+PSRR @ 100 kHz,dB,n/a,59.0
+PSRR @ 1 MHz,dB,n/a,3.8
+"Quiescent current, total input @ VIN 1.8 V",µA,n/a,33.6
+"Quiescent current, BGR_VDD @ VIN 1.8 V",µA,n/a,12.2
+"Quiescent current, OTA_VDD @ VIN 1.8 V",µA,n/a,18.3
+"Shutdown current, total input @ VIN 1.8 V",µA,n/a,1.91
+"Shutdown current, BGR_VDD @ VIN 1.8 V",µA,n/a,< 0.04
+"Shutdown current, OTA_VDD @ VIN 1.8 V",µA,n/a,< 0.09

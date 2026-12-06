@@ -33,6 +33,8 @@
 # kind = "psrr": sim is a frequency sweep (X in Hz, Y = PSRR in dB, e.g. the "PSRR:/vcc:/vout"
 # signal export_sims.ocn writes); measured is a psrr run (data.csv frequency_hz, psrr_db). Points
 # the bench flagged floor_limited are drawn hollow: they are lower bounds. sim_axis "shared" only.
+# sim is optional for psrr (as for iq): without one the measurement is drawn alone, and the summary's
+# sim column reads n/a.
 #
 # kind = "enable-sine": sim is a transient of the enable comparator under a sine; sim_signal is its
 # output (EN_OUT) and sim_input (required, this kind only) its input (EN_AIN). measured is an
@@ -41,6 +43,13 @@
 # crossing of each switch; further crossings within an eighth of a period are chatter. The sim's first
 # input cycle (start-up) is skipped. No sim_axis, vout_range or measured_signal.
 #
+# kind = "iq": quiescent (enabled) and shutdown (disabled) supply current against VIN, two panels,
+# in µA. measured is an iq run of the total input current (rail "total"); measured_rails (iq only)
+# adds iq runs of single rails (series method: bgr, ota, vdd), drawn beside it. Readings under the
+# DMM floor are drawn hollow at the floor: upper bounds. sim is optional for this kind only: the
+# enabled sweep, sim_disabled (iq only) the disabled one, both supply current in A against VIN in V
+# (e.g. "-I:/V0/PLUS" from export_sims.ocn), and sim_signal names that signal. sim_axis "shared" only.
+#
 # [summary] (optional, at most one): a table of numbers worked out the same way on both sides,
 # written as figures/<name>.csv, .pdf and .png. Each key names a figure above:
 #   enable          an enable-startup figure: start-up / shutdown time, VOUT enabled
@@ -48,6 +57,7 @@
 #                   below its 1.8 V value). Line-reg figures mark the same point on each curve
 #   enable_sine     an enable-sine figure: VT+, VT-, hysteresis, EN_OUT chatter (extra edges per switch)
 #   psrr            a psrr figure: PSRR at each of psrr_freqs_hz (default 100 Hz ... 1 MHz)
+#   iq              an iq figure: quiescent and shutdown current of each run at VIN = 1.8 V
 #   name, title, sim_label, measured_label   as for a figure
 # `--only <summary name>` draws the table and the figures it reads.
 #
@@ -153,6 +163,33 @@ measured_label = "Measured (JAFWAK, DMM at TP3; TMP235 temperature)"
 zoom_x = [10, 65]              # the measured range, 13 to 60 °C
 sim_axis = "both"
 
+[[figure]]
+name = "psrr"
+kind = "psrr"
+title = "PSRR"
+measured = "../char_results/20261120-143925_JAFWAK_psrr"   # --meter sa: AD2 to 21.5 kHz, 8591E from 46.4 kHz
+# Once exported (PEX, TT; the psrr job in cadence/export_sims.ocn):
+# sim = "../sim_results/psrr.csv"
+# sim_signal = "PSRR:/vcc:/vout"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+
+[[figure]]
+name = "iq"
+kind = "iq"
+title = "Supply current"
+measured = "../char_results/20261113-163627_JAFWAK_iq"   # series, total input (DMM in series with VIN)
+measured_rails = [
+    "../char_results/20261113-154316_JAFWAK_iq",   # series, BGR_VDD (DMM in place of J1 1-3)
+    "../char_results/20261113-162604_JAFWAK_iq",   # series, OTA_VDD (DMM in place of J1 13-15)
+]
+# Once exported (supply current against VIN, LDO enabled / disabled):
+# sim = "../sim_results/iq_enabled.csv"
+# sim_disabled = "../sim_results/iq_disabled.csv"
+# sim_signal = "-I:/V0/PLUS"
+sim_label = "Simulation (tt)"
+measured_label = "Measured (JAFWAK)"
+
 [summary]
 name = "summary"
 title = "Simulation vs. measurement"
@@ -160,5 +197,10 @@ sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
 enable_sine = "en_sine"   # comparator thresholds and EN_OUT chatter
-line_reg = ["line_reg_1mA", "line_reg_20mA"]   # dropout at each load
-# psrr = "psrr"              # once sim_results/psrr.csv is exported (PEX, TT): see report/README.md
+line_reg = ["line_reg_1mA", "line_reg_20mA"]   # line regulation and dropout at each load
+load_reg = "load_reg"     # VOUT change from 1 to 20 mA, output resistance
+load_tran = "load_tran"   # drop on the load step up, overshoot on the step down
+line_tran = "line_tran"   # overshoot on the VIN step up, drop on the step down
+temp = "temp"             # VREF span and drift over the measured range
+iq = "iq"                 # quiescent and shutdown current at 1.8 V (no sim yet: n/a)
+psrr = "psrr"             # PSRR at 100 Hz ... 1 MHz (no sim yet: n/a)
