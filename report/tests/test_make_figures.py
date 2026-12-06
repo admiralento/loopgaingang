@@ -1628,3 +1628,12 @@ def test_summary_table_labels_fit_their_column(tmp_path):
             round(cell.get_window_extent().x1, 3) for (_, cc), cell in table.get_celld().items() if cc == c
         }
         assert len(edges) == 1, (c, edges)
+
+
+def test_figures_use_the_stanford_palette(tmp_path):
+    """Measured in Cardinal Red, simulation in Lagunita teal, as the deck's other plots."""
+    s = spec(tmp_path)
+    fig = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s))
+    lines = {line.get_label(): line for line in fig.axes[0].get_lines()}
+    assert lines[s.measured_label].get_color().lower() == "#8c1515"
+    assert lines[s.sim_label].get_color().lower() == "#007c92"

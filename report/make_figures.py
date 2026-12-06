@@ -56,9 +56,10 @@ DPI = 300
 INK = "#1a1a1a"
 INK_2 = "#4a4a4a"
 GRID = "#dddddd"
-# The same blue and orange as ldo_bench.plotting.SERIES, so the report matches the bench plots.
-MEASURED_COLOR = "#2a78d6"
-SIM_COLOR = "#eb6834"
+# Stanford's palette, as the slide deck's other plots: measured in Cardinal Red, simulation in
+# Lagunita teal. (The bench's own run plots, ldo_bench.plotting.SERIES, stay blue and orange.)
+MEASURED_COLOR = "#8c1515"
+SIM_COLOR = "#007c92"
 
 STYLE = {
     "figure.facecolor": "white",
