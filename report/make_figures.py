@@ -36,6 +36,7 @@ matplotlib.use("Agg")  # files only; works headless and on Windows
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.lines import Line2D
 from matplotlib.text import Annotation
 from matplotlib.ticker import MaxNLocator
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -133,6 +134,10 @@ ZOOM_TITLES = {
     "temp-curve": ("(a) Simulated range", "(b) Measured range"),
 }
 ROW_HEIGHT_IN = 2.6  # transient figures: one row per edge
+# Kinds whose measured points are joined by a thin line (in x order), so the sweep reads as a curve.
+# The line is only a guide between real points: nothing is interpolated into the data.
+JOINED_KINDS = ("load-reg", "psrr")
+JOIN_LW = 1.0
 TICK_STEPS = [1, 2, 5, 10]  # ticks at 1-2-5 multiples only (no 2.5), so decimals match across figures
 
 
@@ -1223,6 +1228,8 @@ def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun) -> 
     if sim is not None:  # None until the sim is exported: the measurement alone
         ax.semilogx(sim.x, sim.y, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     fl = run.floor_limited if len(run.floor_limited) else np.zeros(len(run.x), dtype=bool)
+    # one line through every measured point, the floor-limited ones too, under the markers
+    ax.semilogx(run.x, run.vout, "-", color=MEASURED_COLOR, lw=JOIN_LW, zorder=2.5, label="_measured_join")
     marker = {"ms": 3.2, "mew": 0.5, "zorder": 3}
     ax.semilogx(
         run.x[~fl],
@@ -1249,7 +1256,12 @@ def _draw_psrr(ax, spec: FigureSpec, sim: SimCurve | None, run: MeasuredRun) -> 
     ax.set_ylabel(PSRR_LABEL)
     ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=TICK_STEPS))
     ax.grid(True, which="major")
-    ax.legend(loc="best")
+    # the measured entry as drawn, marker and joining line together (they are two artists)
+    handles, labels = ax.get_legend_handles_labels()
+    i = labels.index(spec.measured_label)
+    handles[i] = Line2D([], [], marker="o", ls="-", lw=JOIN_LW, ms=3.2, color=MEASURED_COLOR)
+    # under the figure, as on the transient, temperature and iq figures: clear of the data
+    ax.figure.legend(handles, labels, loc="outside lower center", ncols=len(labels))
 
 
 def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[float, float] | None) -> None:
@@ -1267,7 +1279,15 @@ def _draw(ax, spec: FigureSpec, sim: SimCurve, run: MeasuredRun, xlim: tuple[flo
     if spec.sim_axis != "own":  # drawn first, so the legend reads simulation, then measured
         ax.plot(sx, sy, color=SIM_COLOR, label=spec.sim_label, zorder=2)
     ax.plot(
-        mx, my, "o", ms=3.2, color=MEASURED_COLOR, mec=MEASURED_COLOR, label=spec.measured_label, zorder=3
+        mx,
+        my,
+        "o-" if spec.kind in JOINED_KINDS else "o",
+        ms=3.2,
+        lw=JOIN_LW,
+        color=MEASURED_COLOR,
+        mec=MEASURED_COLOR,
+        label=spec.measured_label,
+        zorder=3,
     )
     ax.set_xlabel(X_LABELS[spec.kind])
     for axis in (ax.xaxis, ax.yaxis):

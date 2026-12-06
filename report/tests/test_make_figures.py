@@ -1820,3 +1820,41 @@ def test_psrr_without_a_sim_fills_the_table_with_na(tmp_path):
         by = {r[0]: r[2:] for r in list(csv.reader(fh))[1:]}
     assert by["PSRR @ 1 kHz"] == ["n/a", "41.0"]
     assert by["PSRR @ 10 kHz"] == ["n/a", "53.9"]
+
+
+# --- Measured points joined by a line (load-reg, psrr) -----------------------------------------
+def test_load_reg_measured_points_are_joined_in_load_order(tmp_path):
+    s = spec(tmp_path, "load-reg")
+    (ax,) = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s)).axes
+    pts = _data_lines(ax)[s.measured_label]
+    assert pts.get_linestyle() == "-" and pts.get_marker() == "o"
+    assert pts.get_xdata().tolist() == [0.0, 10.0, 20.0]  # mA, sorted: the line doesn't double back
+
+
+def test_line_reg_measured_points_stay_unjoined(tmp_path):
+    s = spec(tmp_path)
+    (ax,) = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s)).axes
+    assert _data_lines(ax)[s.measured_label].get_linestyle() == "None"
+
+
+def test_psrr_measured_points_are_joined_through_the_floor_points(tmp_path):
+    s = psrr_spec(tmp_path, sim=None, sim_signal="/vout")
+    _, sim, run = mf.read_figure(s)
+    (ax,) = mf.make_figure(s, sim, run).axes
+    joined = [
+        ln for ln in ax.get_lines() if ln.get_linestyle() == "-" and ln.get_color() == mf.MEASURED_COLOR
+    ]
+    assert len(joined) == 1
+    assert joined[0].get_xdata().tolist() == [100.0, 1000.0, 1e4, 1e5]  # every point, the bound too
+    assert not joined[0].get_label() or joined[0].get_label().startswith("_")  # not in the legend
+
+
+def test_psrr_legend_is_under_the_figure_with_the_measured_entry_joined(tmp_path):
+    s = psrr_spec(tmp_path)
+    fig = mf.make_figure(s, mf.read_sim_for(s), mf.read_run_for(s))
+    assert fig.axes[0].get_legend() is None  # not on the panel: one legend under the figure
+    (leg,) = fig.legends
+    fig.canvas.draw()
+    assert leg.get_window_extent().y1 <= fig.axes[0].get_window_extent().y0  # below the panel
+    entry = leg.get_lines()[[t.get_text() for t in leg.get_texts()].index(s.measured_label)]
+    assert entry.get_linestyle() == "-" and entry.get_marker() == "o"
