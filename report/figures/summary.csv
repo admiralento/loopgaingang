@@ -19,3 +19,9 @@ Dropout @ 20 mA (VOUT 1 % low),mV,433,473
 "$V_{IN}$ step down, 1.85 → 1.75 V: drop",mV,−4.76,−4.65
 "$V_{REF}$ span, 13 to 60 °C",mV,3.67,1.62
 "$V_{REF}$ drift, 13 to 60 °C (box method)",ppm/°C,65,29
+"Quiescent current, total input @ VIN 1.8 V",µA,n/a,33.6
+"Quiescent current, BGR_VDD @ VIN 1.8 V",µA,n/a,12.2
+"Quiescent current, OTA_VDD @ VIN 1.8 V",µA,n/a,18.3
+"Shutdown current, total input @ VIN 1.8 V",µA,n/a,1.91
+"Shutdown current, BGR_VDD @ VIN 1.8 V",µA,n/a,< 0.04
+"Shutdown current, OTA_VDD @ VIN 1.8 V",µA,n/a,< 0.09

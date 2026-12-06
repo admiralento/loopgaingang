@@ -29,13 +29,14 @@ Four `iq` runs from 2026-11-13 are valid and sit in `char_results/` (moved there
 |---|---|---|---|
 | `20261113-154316_JAFWAK_iq` | series, BGR_VDD (DMM in place of J1 1-3) | 12.2 µA | < 39 nA (DMM floor), every VIN |
 | `20261113-162604_JAFWAK_iq` | series, OTA_VDD (DMM in place of J1 13-15) | 18.3 µA | < 92 nA, every VIN |
-| `20261113-163627_JAFWAK_iq` | series, total input (DMM in series with VIN) | 33.7 µA | **1.40 µA (1.4 V) to 2.03 µA (1.9 V); 1.91 µA at 1.8 V** |
+| `20261113-163627_JAFWAK_iq` | series, total input (DMM in series with VIN) | 33.6 µA | **1.40 µA (1.4 V) to 2.03 µA (1.9 V); 1.91 µA at 1.8 V** |
 | `20261113-164519_JAFWAK_iq` | shunt, total input (across R13, 0.1 Ω); load check passed (4.83 mA for 4.80 mA) | 32.8 µA | < 2.17 µA, every VIN |
 
 - **Shutdown current: about 1.9 µA at VIN 1.8 V** (`163627`), rising roughly linearly with VIN, about 1.25 µA/V. The shunt run's bound (< 2.17 µA) agrees. VOUT read −0.5 mV at every disabled point in both total-current runs, so the LDO was off and the AD2 scope on VOUT drew nothing.
 - **It isn't in the BGR or the OTA:** both rails read under the DMM floor when disabled. Which path on VIN carries it (the VDD rail, the pass device, or something else on the board) is not known; `--rail vdd` has no run.
-- **Enabled:** BGR 12.2 + OTA 18.3 = 30.5 µA, against the total's 33.7 µA less ~1.2 µA into the AD2 scope on VOUT (the run's note) ≈ 32.5 µA; the ~2 µA left is the VDD rail and anything else on VIN (an inference).
+- **Enabled:** BGR 12.2 + OTA 18.3 = 30.5 µA, against the total's 33.6 µA less ~1.2 µA into the AD2 scope on VOUT (the run's note) ≈ 32.4 µA; the ~2 µA left is the VDD rail and anything else on VIN (an inference).
 - **The invalid runs before them:** `144310` reversed DMM leads and an enable path that didn't turn the LDO off; `144721` to `145919` were `--rail en`, under the DMM's floor (that option is gone, see 2026-11-14); `163154` and `164246` failed the shunt load check, the load cell not wired (see 2026-11-13, "iq load check").
+- **Report:** figure `report/figures/iq` (the three series runs; no sim yet) and six rows in the summary table. Its numbers are at exactly 1.8 V, interpolated, so they can differ from the 1.801 V points above in the last digit; quote the table.
 - `meta.json` says the code was dirty for all four (`aa1b935`, `38901fd` for the shunt run).
 
 ## 2026-12-04: `enable-startup` on JAFWAK, the first runs of `--no-xscope` and the EN-referenced times

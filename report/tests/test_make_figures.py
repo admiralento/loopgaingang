@@ -159,8 +159,9 @@ def test_the_committed_manifest_is_valid_and_its_files_exist():
     specs = mf.load_manifest(mf.DEFAULT_MANIFEST)
     assert {s.name for s in specs} >= {"load_reg", "line_reg_1mA", "load_tran", "enable"}
     for s in specs:
-        assert s.sim.is_file(), s.sim
+        assert s.sim is None or s.sim.is_file(), s.sim  # only iq figures may have no sim yet
         assert s.measured.is_dir(), s.measured
+        assert all(r.is_dir() for r in s.measured_rails), s.measured_rails
 
 
 @pytest.mark.parametrize(
@@ -1570,12 +1571,7 @@ def test_committed_summary_matches_what_the_bench_measured():
     ldo-bench computed on the day (summary.json), where the bench computed the same thing."""
     manifest = mf.read_manifest(mf.DEFAULT_MANIFEST)
     specs = {s.name: s for s in mf.load_manifest(mf.DEFAULT_MANIFEST)}
-    loaded = {}
-    for name in manifest.summary.sources():
-        s = specs[name]
-        sim, run = mf.read_sim_for(s), mf.read_run_for(s)
-        mf.check_pair(s, sim, run)
-        loaded[name] = (s, sim, run)
+    loaded = {name: mf.read_figure(specs[name]) for name in manifest.summary.sources()}
     rows = {r.label: r for r in mf.summary_metrics(manifest.summary, loaded)}
     for edge, word in (("rising", "up"), ("falling", "down")):
         ld = json.loads((specs["load_tran"].measured / "summary.json").read_text())["edges"][edge]
@@ -1584,6 +1580,12 @@ def test_committed_summary_matches_what_the_bench_measured():
     assert sum("V_{IN}" in k and ("overshoot" in k or "drop" in k) for k in rows) == 2
     for key in ("Load regulation", "Line regulation", "Start-up delay", "span", "drift"):
         assert any(key in k for k in rows), key
+    # iq: the bench's reading nearest 1.8 V (1.801 V), against the table's, interpolated to 1.8 V
+    iq = json.loads((specs["iq"].measured / "summary.json").read_text())["states"]
+    for state, what in (("enabled", "Quiescent"), ("disabled", "Shutdown")):
+        k = min(range(len(iq[state]["vin"])), key=lambda i: abs(iq[state]["vin"][i] - 1.8))
+        row = rows[f"{what} current, total input @ VIN 1.8 V"]
+        assert row.measured.number == pytest.approx(iq[state]["current_a"][k] * 1e6, rel=0.01)
 
 
 def _annotations_outside(fig) -> list[str]:
@@ -1637,3 +1639,158 @@ def test_figures_use_the_stanford_palette(tmp_path):
     lines = {line.get_label(): line for line in fig.axes[0].get_lines()}
     assert lines[s.measured_label].get_color().lower() == "#8c1515"
     assert lines[s.sim_label].get_color().lower() == "#007c92"
+
+
+# --- Iq (quiescent and shutdown current) -------------------------------------------------------
+IQ_VIN = [1.4, 1.6, 1.8]
+
+
+def iq_run(
+    tmp_path: Path,
+    rail: str = "total",
+    *,
+    enabled: list[float] | None = None,
+    disabled: list[float] | None = None,
+    floor: float = 8e-8,
+    valid: bool = True,
+    name: str | None = None,
+) -> Path:
+    """A saved iq run as the bench writes it: data.csv with state, vin_v, current_a, below_floor."""
+    folder = tmp_path / (name or f"20261113-163627_JAFWAK_iq_{rail}")
+    folder.mkdir(exist_ok=True)  # iq_spec's defaults may have made it already: rewritten below
+    (folder / "meta.json").write_text(json.dumps({"test": "iq", "sim": False}))
+    summary = {"valid": valid, "issues": [], "method": "series", "rail": rail, "floor_a": floor}
+    (folder / "summary.json").write_text(json.dumps(summary))
+    on = enabled or [28e-6, 32e-6, 34e-6]
+    off = disabled or [1.4e-6, 1.7e-6, 1.9e-6]
+    lines = ["state,vin_v,current_a,below_floor,floor_a,vout_v,valid,issues"]
+    for state, currents in (("enabled", on), ("disabled", off)):
+        for v, i in zip(IQ_VIN, currents, strict=True):
+            lines.append(f"{state},{v},{i},{abs(i) < floor},{floor},0,True,")
+    (folder / "data.csv").write_text("\n".join(lines) + "\n")
+    return folder
+
+
+def iq_spec(tmp_path: Path, **kw) -> mf.FigureSpec:
+    fields = {
+        "name": "iq",
+        "kind": "iq",
+        "title": "Supply current",
+        "measured": iq_run(tmp_path),
+        "measured_rails": [
+            iq_run(tmp_path, "bgr", enabled=[10e-6, 11e-6, 12e-6], disabled=[1e-8, -2e-8, 3e-9])
+        ],
+    } | kw
+    return mf.FigureSpec(**fields)
+
+
+IQ_SIM = "/I0/PLUS X,/I0/PLUS Y\n1.4,2.9e-05\n1.8,3.3e-05\n1.9,3.4e-05\n"
+
+
+def test_iq_needs_no_sim_but_every_other_kind_does(tmp_path):
+    iq_spec(tmp_path)  # no sim: fine
+    with pytest.raises(ValueError, match="needs a sim"):
+        mf.FigureSpec(name="a", kind="line-reg", measured=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"kind": "line-reg", "sim": Path("s.csv"), "measured_rails": [Path("r")]}, "iq figures only"),
+        ({"kind": "line-reg", "sim": Path("s.csv"), "sim_disabled": Path("d.csv")}, "iq figures only"),
+        ({"kind": "iq", "sim": Path("s.csv")}, "sim_signal"),  # /vout isn't a current
+        ({"kind": "iq", "sim_axis": "both"}, "shared"),
+        ({"kind": "iq", "vout_range": (0, 1)}, "vout_range"),
+    ],
+)
+def test_bad_iq_manifest_is_refused(extra, message):
+    with pytest.raises(ValueError, match=message):
+        mf.FigureSpec(**({"name": "a", "measured": Path("m")} | extra))
+
+
+def test_reads_an_iq_run_by_state(tmp_path):
+    r = mf.read_iq_run(iq_run(tmp_path, "bgr", disabled=[1e-8, 2e-6, 3e-6]))
+    assert r.rail == "bgr" and r.floor_a == 8e-8
+    assert r.states["enabled"].current.tolist() == [28e-6, 32e-6, 34e-6]
+    assert r.states["disabled"].below_floor.tolist() == [True, False, False]
+    assert r.states["disabled"].vin.tolist() == IQ_VIN
+
+
+def test_iq_runs_on_the_enable_rail_or_invalid_are_refused(tmp_path):
+    with pytest.raises(mf.ReportInputError, match="EN_VDD"):
+        mf.read_iq_run(iq_run(tmp_path, "en"))
+    with pytest.raises(mf.ReportInputError, match="not a valid run"):
+        mf.read_iq_run(iq_run(tmp_path, valid=False, name="20261113-163154_JAFWAK_iq"))
+
+
+def test_iq_measured_must_be_the_total_and_rails_single_rails(tmp_path):
+    s = iq_spec(tmp_path, measured=iq_run(tmp_path, "ota"), measured_rails=[])
+    with pytest.raises(mf.ReportInputError, match="total"):
+        mf.read_iq_for(s)
+    s = iq_spec(tmp_path, measured_rails=[iq_run(tmp_path, "total", name="20261113-170000_JAFWAK_iq")])
+    with pytest.raises(mf.ReportInputError, match="one rail"):
+        mf.read_iq_for(s)
+
+
+def test_iq_figure_draws_every_run_on_both_panels_in_ua(tmp_path):
+    s = iq_spec(tmp_path)
+    fig = mf.make_iq_figure(s, mf.read_iq_for(s))
+    on, off = fig.axes[:2]
+    lines = _data_lines(on)
+    assert lines["Total input"].get_ydata().tolist() == pytest.approx([28, 32, 34])  # µA, as measured
+    assert lines["BGR_VDD"].get_ydata().tolist() == pytest.approx([10, 11, 12])
+    off_lines = _data_lines(off)
+    assert off_lines["Total input"].get_ydata().tolist() == pytest.approx([1.4, 1.7, 1.9])
+    assert "Simulation" not in " ".join(_data_lines(on))  # no sim given: none drawn
+
+
+def test_iq_points_under_the_floor_are_drawn_as_bounds_at_the_floor(tmp_path):
+    s = iq_spec(tmp_path)
+    fig = mf.make_iq_figure(s, mf.read_iq_for(s))
+    off = _data_lines(fig.axes[1])
+    assert "BGR_VDD" not in off  # every disabled BGR point is under the floor: no line, no number
+    bound = off["BGR_VDD, under the DMM floor"]
+    assert bound.get_ydata().tolist() == pytest.approx([0.08] * 3)  # the floor, 80 nA, in µA
+    assert bound.get_marker() == "v" and bound.get_markerfacecolor() == "white"
+
+
+def test_iq_figure_draws_the_sims_when_given(tmp_path):
+    on = sim_csv(tmp_path, IQ_SIM, "iq_on.csv")
+    off = sim_csv(tmp_path, IQ_SIM.replace("e-05", "e-06"), "iq_off.csv")
+    s = iq_spec(tmp_path, sim=on, sim_disabled=off, sim_signal="/I0/PLUS", sim_label="Sim")
+    fig = mf.make_iq_figure(s, mf.read_iq_for(s))
+    assert _data_lines(fig.axes[0])["Sim"].get_ydata().tolist() == pytest.approx([29, 33, 34])
+    assert _data_lines(fig.axes[1])["Sim"].get_ydata().tolist() == pytest.approx([2.9, 3.3, 3.4])
+
+
+def test_iq_sim_must_be_in_amps(tmp_path):
+    on = sim_csv(tmp_path, "/I0/PLUS X,/I0/PLUS Y\n1.4,29\n1.9,34\n", "iq_on.csv")  # µA, not A
+    s = iq_spec(tmp_path, sim=on, sim_signal="/I0/PLUS")
+    with pytest.raises(mf.ReportInputError, match="in A"):
+        mf.read_iq_for(s)
+
+
+def test_current_at_interpolates_and_gives_a_bound_under_the_floor():
+    vin = np.array([1.7, 1.9])
+    st = mf.IqState(vin, np.array([1.8e-6, 2.0e-6]), np.array([False, False]))
+    assert mf.current_at(st, 8e-8, 1.8) == mf.Value(pytest.approx(1.9))  # µA, interpolated
+    low = mf.IqState(vin, np.array([1e-8, -2e-8]), np.array([True, True]))
+    assert mf.current_at(low, 8e-8, 1.8) == mf.Value(pytest.approx(0.08), "<")
+    assert mf.current_at(st, 8e-8, 2.5).number is None  # outside the sweep: nothing made up
+
+
+def test_summary_table_has_the_iq_rows(tmp_path):
+    s = iq_spec(tmp_path)
+    p = tmp_path / "figures.toml"
+    p.write_text(
+        f'[[figure]]\nname = "iq"\nkind = "iq"\nmeasured = "{s.measured.name}"\n'
+        f'measured_rails = ["{s.measured_rails[0].name}"]\n[summary]\niq = "iq"\n'
+    )
+    assert mf.main(["--manifest", str(p)]) == 0
+    with (tmp_path / "figures" / "summary.csv").open(encoding="utf-8") as fh:
+        by = {r[0]: r[1:] for r in list(csv.reader(fh))[1:]}
+    assert by["Quiescent current, total input @ VIN 1.8 V"] == ["µA", "n/a", "34.0"]
+    assert by["Quiescent current, BGR_VDD @ VIN 1.8 V"] == ["µA", "n/a", "12.0"]
+    assert by["Shutdown current, total input @ VIN 1.8 V"] == ["µA", "n/a", "1.90"]
+    assert by["Shutdown current, BGR_VDD @ VIN 1.8 V"] == ["µA", "n/a", "< 0.08"]
+    assert {f.stem for f in (tmp_path / "figures").glob("*.pdf")} == {"iq", "summary"}
