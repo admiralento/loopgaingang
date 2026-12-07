@@ -1,0 +1,11 @@
+# LaTeX build outputs (rebuild from main.tex)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+main.pdf

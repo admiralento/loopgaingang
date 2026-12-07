@@ -1,0 +1,224 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\sisetup{range-phrase=--, range-units=single}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Bring-Up of a 1.2-V Low-Dropout Regulator in 180-nm CMOS:\\ Chip Overview and Test-Board Design}
+
+\author{\IEEEauthorblockN{Alek Farmer, Joseph Khamisy, and Ammon Wolfert}
+\IEEEauthorblockA{Department of Electrical Engineering, Stanford University, Stanford, CA, USA\\
+EE~372B: Chip Bring-Up, Fall 2026}}
+
+\maketitle
+
+\begin{abstract}
+In EE~372 we designed a low-dropout (LDO) regulator in TSMC 180-nm CMOS that converts a \SI{1.8}{V} input into a \SI{1.2}{V} output for loads from \SIrange{1}{20}{mA}. Besides the bandgap reference, error amplifier, and PMOS pass device, we added an enable chain, a current-limit clamp for the start-up inrush current, and a separate supply pin for each block. In our post-layout simulations the LDO regulates at \SI{1.204}{V} with \SI{32}{\micro\ampere} of quiescent current, \SI{54.9}{dB} PSRR at \SI{10}{kHz}, and \SI{88}{\degree} of phase margin, meeting every specification. To bring up the chip, we designed a four-layer test board with jumper-selectable supply domains, current-sense resistors, a switched load bank, and buffered signal injection, so that each block can be tested on its own.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Low-dropout regulator, bandgap reference, chip bring-up, printed circuit board, test fixture.
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+An LDO regulator holds its output voltage steady while the input voltage and the load current change. It does this with a feedback loop: an error amplifier compares the output to a reference voltage and adjusts the gate of a large pass transistor. Our LDO was designed and taped out in EE~372. In EE~372B we built the hardware needed to test it: a printed circuit board (PCB) and a bring-up procedure that goes from low-risk checks to full characterization.
+
+This report covers the chip (Section~\ref{sec:chip}) and the design of the test board (Section~\ref{sec:pcb}). Section~\ref{sec:summary} summarizes the board's main design choices and the problems we found in it.
+
+%=====================================================================
+\section{Chip Overview}\label{sec:chip}
+%=====================================================================
+\subsection{Specifications and Architecture}
+The regulator targets a \SI{1.8}{V} nominal input (\SIrange{1.7}{1.9}{V}), an output between \SI{1.15}{V} and \SI{1.25}{V}, and load currents from \SIrange{1}{20}{mA}, with a quiescent current below \SI{100}{\micro\ampere}. Quiescent current is the current the regulator itself uses, apart from the load. Fig.~\ref{fig:block} shows the architecture. A bandgap reference (BGR), started by a dedicated startup circuit, produces a reference voltage near \SI{1.2}{V} that changes little with temperature~\cite{razavi}. The reference passes through a series resistor ($R_\text{noise}$) and an off-chip filter capacitor, which lower its noise. It then reaches the error amplifier (OTA), a three-current-mirror operational transconductance amplifier. The OTA drives the gate of the PMOS pass device. The reference is already at the output target, so the output connects straight back to the OTA input (unity-gain feedback) and no resistive divider is needed. An external capacitor at the output sets the dominant pole of the loop and stabilizes it~\cite{rincon}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{chip_block.png}
+\caption{Block diagram of the LDO chip. The enable block gates the BGR and the OTA, and the current-limit clamp acts on the pass-device gate. The output is fed back directly to the OTA (unity gain).}
+\label{fig:block}
+\end{figure}
+
+\subsection{Custom Features}
+On top of the standard LDO, we added three features to make the chip safer to start and easier to debug:
+\begin{itemize}
+\item An enable chain, made of inverters, turns the analog enable input (EN\_AIN) into complementary enable signals (EN\_OUT and $\overline{\text{EN\_OUT}}$). These signals turn off the BGR, the OTA, and the pass device. Both outputs go to pads, and the inputs that control the regulator (EN\_IN and $\overline{\text{EN\_IN}}$) are separate pads. The board can therefore drive the regulator from the chip's own enable chain or from an external source if the chain fails.
+\item A current-limit clamp limits the large inrush current drawn when the LDO turns on and the output capacitor charges. Post-layout simulation puts it at \SI{26.2}{mA} nominal (\SIrange{23.6}{28.6}{mA} across corners).
+\item The supplies and the reference are split: the BGR, OTA, enable chain, and pass device each have their own supply pin (BGR\_VDD, OTA\_VDD, EN\_VDD, and VDD), so each block's current can be measured on its own. The BGR output (VREF\_OUT) and the OTA reference input (VREF\_IN) are also separate pads, so an external reference can replace the bandgap.
+\end{itemize}
+
+\subsection{Layout and Packaging}
+The die measures \SI{740}{\micro\metre} $\times$ \SI{740}{\micro\metre} (Fig.~\ref{fig:die}). The pass PMOS and the OTA sit next to the VDD and VOUT pads, which keeps the high-current path short. Several pads are used for each supply and for ground to lower the resistance and the bond-wire inductance. The design passed DRC and LVS and was taped out in TSMC 180-nm CMOS through MUSE Semiconductor. The die comes in a 32-pin, \SI{7}{mm} $\times$ \SI{7}{mm} QFN package.
+
+\begin{figure}[!t]
+\centering
+\subfloat[]{\includegraphics[width=0.47\columnwidth]{chip_layout.png}\label{fig:die_a}}\hfill
+\subfloat[]{\includegraphics[width=0.51\columnwidth]{chip_pinmap.png}\label{fig:die_b}}
+\caption{(a) Top-level layout of the \SI{740}{\micro\metre}-square die. (b) Floorplan and pad map, showing the separate supply pads for the BGR, OTA, and enable blocks.}
+\label{fig:die}
+\end{figure}
+
+\subsection{Post-Layout Performance}
+Table~\ref{tab:chip} lists the performance of the full regulator from simulations with extracted layout parasitics, at the SS, TT, and FF process corners. These simulations include bond-wire and package models. Every metric meets its specification. The phase margin (a measure of loop stability) is about \SI{88}{\degree} at TT for both the light and the heavy load, and stays above \SI{56}{\degree} in every corner, so the output should settle without ringing. These simulated numbers are the targets we will compare against during bring-up.
+
+\begin{table}[!t]
+\centering
+\caption{Post-Layout (PEX) Simulated Performance of the Full LDO}
+\label{tab:chip}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Metric & Spec & SS & TT & FF \\
+\midrule
+Output voltage (V) & 1.15--1.25 & 1.194 & 1.204 & 1.213 \\
+Quiescent current (\si{\micro\ampere}) & $<100$ & 36.52 & 31.97 & 29.57 \\
+Load reg., 1--20 mA (mV) & $<15$ & 8.09 & 1.83 & 1.59 \\
+Line reg., 1.7--1.9 V (mV) & $<15$ & 9.73 & 9.37 & 9.61 \\
+Load-step droop (mV) & $<15$ & 13.00 & 11.08 & 10.38 \\
+Load-step overshoot (mV) & $<15$ & 13.98 & 9.56 & 8.57 \\
+Line-step droop (mV) & $<15$ & 8.66 & 8.64 & 9.28 \\
+Temperature drift (mV) & $<\pm 20$ & 8.72 & 11.52 & 13.19 \\
+PSRR at 10 kHz (dB) & $>40$ & 53.37 & 54.88 & 55.13 \\
+Phase margin, 1 mA (\si{\degree}) & $>45$ & 89.77 & 88.35 & 56.64 \\
+Phase margin, 20 mA (\si{\degree}) & $>45$ & 113.8 & 87.5 & 86.21 \\
+Output noise (\si{\micro\volt}\textsubscript{rms}) & $<500$ & 44.72 & 43.63 & 43.22 \\
+Start-up time (ms) & $<500$ & 63.66 & 5.85 & 11.16 \\
+Inrush peak (mA) & 20--30 & 28.64 & 26.23 & 23.60 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{PCB Design}\label{sec:pcb}
+%=====================================================================
+\subsection{Goals}
+The board had to (i)~power the chip from either a clean DC supply or a signal source with a waveform on top, for line-transient and power-supply rejection ratio (PSRR) tests; (ii)~measure the input, output, and per-block currents without breaking any traces; (iii)~step the load between \SI{1}{mA} and \SI{20}{mA} quickly; (iv)~let the reference and enable paths be bypassed if a block failed; and (v)~accept control from an Analog Discovery~2 (AD2) USB instrument, whose digital outputs are \SI{3.3}{V}, without ever putting more than \SI{1.8}{V} on a chip pin. We drew the schematic and layout in KiCad~\cite{kicad}. Fig.~\ref{fig:sch} shows the part of the schematic around the chip.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{sch_harness.pdf}
+\caption{Schematic of the circuitry around the chip. The input comes in through the R13 current-sense resistor (TP9/TP10). The J1 header connects each of the four supply domains to the input, with a separate decoupling capacitor for each domain. JP2 joins VREF\_OUT to VREF\_IN, J6 and J8 select the enable sources, and the output goes through the R1 current-sense resistor (TP4/TP5) to the VOUT banana jack.}
+\label{fig:sch}
+\end{figure*}
+
+\subsection{Schematic}
+\textit{Input path.} DC power enters through a banana jack (J7, with a \SI{100}{\micro\farad} bulk capacitor). For signal injection, the input instead comes from a BUF634A input buffer fed by a function generator on an SMA connector (J3). A three-pin jumper (JP4) picks one of the two sources. The input then passes through a \SI{0.1}{\ohm} current-sense resistor (R13) before reaching the chip's supply node (INB). The voltage across R13, measured between TP9 and TP10, gives the input current: \SI{1}{mV} corresponds to \SI{10}{mA}. The bulk input capacitors (C5, C7, C9) connect through a \SI{0}{\ohm} link (R6). Removing R6 takes them off the input, so that the buffer can drive fast steps onto it.
+
+\textit{Supply domains.} The 2$\times$8 header J1 connects each of the four chip supplies (BGR\_VDD, VDD, EN\_VDD, and OTA\_VDD) to INB through its own jumper. Each domain has its own \SI{100}{nF} decoupling capacitor (C4, C17--C19). To measure one block's current, we pull out that block's jumper and put an ammeter in its place. The same header can also feed one domain from a second supply, for example to measure the pass device's dropout without the bandgap.
+
+\textit{Reference and output.} JP2 connects VREF\_OUT to VREF\_IN through a \SI{0}{\ohm} resistor, with \SI{1}{nF} filter capacitors on both sides (C1 and C6). With JP2 open, the bandgap is unloaded and an external reference can drive VREF\_IN. The output capacitor (C13) sits on a footprint with a series resistor (R7), so the equivalent series resistance can be adjusted to match the simulated compensation network. A second \SI{0.1}{\ohm} resistor (R1, between TP4 and TP5) senses the load current before the VOUT banana jack (J5).
+
+\textit{Enable and logic.} Header J6 selects the source of EN\_AIN: VIN, ground, an SMA input for a function generator (J2), or the AD2. Header J8 selects the sources of EN\_IN and $\overline{\text{EN\_IN}}$: the chip's own enable chain, the AD2, or a fixed high or low level. Each enable pin has a \SI{1}{\kilo\ohm} series resistor (R21--R23). Two FXLP34 translators~\cite{fxlp34} take their low side from the chip's input supply, which converts the AD2's \SI{3.3}{V} logic to \SI{1.8}{V}. AD2 digital lines reach the chip only through these translators.
+
+\textit{Load bank, output buffer, and temperature sensor.} Closing J10 connects the output to a load bank of five binary-weighted branches. Each branch is an FDV305N NMOS switch~\cite{fdv305n} in series with a resistor between \SI{15.4}{\ohm} and \SI{250}{\ohm}. At \SI{1.204}{V}, bits B0--B2 draw about \SI{4.8}{mA}, \SI{9.6}{mA}, and \SI{19.3}{mA}. The AD2 drives the five gates through J13, and \SI{10}{\kilo\ohm} pull-down resistors keep every branch off while the gates are not driven. A second BUF634A, the output buffer~\cite{buf634a}, copies the output to an SMA connector (J9) through a \SI{47}{\ohm} resistor. A TMP235 analog temperature sensor~\cite{tmp235} next to the chip reports the board temperature at TP7 for the temperature tests. Large Keystone 5016 test points are placed on every node we probe.
+
+\begin{figure*}[!t]
+\centering
+\subfloat[]{\includegraphics[width=0.49\textwidth]{pcb_top_render.png}\label{fig:board_a}}\hfill
+\subfloat[]{\includegraphics[width=0.49\textwidth]{pcb_photo.png}\label{fig:board_b}}
+\caption{(a) KiCad 3-D view of the \SI{98.8}{mm} $\times$ \SI{51.1}{mm} board. (b) The assembled board. The hand-soldered rework wires repair the input buffer (Section~\ref{sec:summary}).}
+\label{fig:board}
+\end{figure*}
+
+\subsection{Layout}
+The board measures \SI{98.8}{mm} $\times$ \SI{51.1}{mm} (Fig.~\ref{fig:board}) on a \SI{1.6}{mm} four-layer FR-4 stack-up: signal and ground on the top layer, a solid ground plane on inner layer~1, a VIN plane on inner layer~2, and signal and ground on the bottom layer (Fig.~\ref{fig:layers}). Placing the ground plane right under the top layer, \SI{0.1}{mm} away, gives every top-side signal a short return path. The ground pours on the three layers are tied together by about 970 stitching vias. The power connectors sit on the left edge and the output connectors on the right, so current flows in one direction across the board. The chip sits in the middle, with the J1 supply header and the test-point row along the top edge. The sense resistors (R13 and R1) are wide 2512 parts with test points on both ends. These test points are Kelvin connections: they measure the voltage right at the resistor, so the drop along the high-current trace is not included. Traces are \SIrange{0.254}{1.016}{mm} wide, and the widest ones carry the input and load current. Decoupling capacitors sit next to their QFN pins.
+
+\begin{figure}[!t]
+\centering
+\subfloat[Top (F.Cu)]{\includegraphics[width=0.48\columnwidth]{layer_F_Cu.pdf}}\hfill
+\subfloat[Inner 1 (GND)]{\includegraphics[width=0.48\columnwidth]{layer_In1_Cu.pdf}}\\
+\subfloat[Inner 2 (VIN)]{\includegraphics[width=0.48\columnwidth]{layer_In2_Cu.pdf}}\hfill
+\subfloat[Bottom (B.Cu)]{\includegraphics[width=0.48\columnwidth]{layer_B_Cu.pdf}}
+\caption{Copper layers of the four-layer board, exported from KiCad. The top, inner-1, and bottom layers carry ground pours stitched by vias. Inner layer~2 is the VIN plane.}
+\label{fig:layers}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Main Board Connections}
+\label{tab:io}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Ref. & Type & Function \\
+\midrule
+J7 / J11, J12 & Banana & DC input / ground \\
+J4 & Banana & 5-V buffer and sensor supply (VS\_BUFF) \\
+J5 & Banana & Regulated output (VOUT) \\
+J3, J14 & SMA & Buffered and direct input injection \\
+J2 & SMA & Enable waveform (EN\_FG) \\
+J9 & SMA & Buffered copy of VOUT \\
+J1 & 2$\times$8 header & Supply-domain select / ammeter insert \\
+J6, J8 & Headers & Enable-source select \\
+J10 & Jumper & Connect load bank and output buffer to VOUT \\
+J13 & 2$\times$8 header & AD2 analog and digital interface \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Design Choices and Issues Found}\label{sec:summary}
+%=====================================================================
+Three design choices make the board easier and safer to test. First, the Kelvin-connected \SI{0.1}{\ohm} sense resistors let us capture the start-up inrush current as a waveform on an oscilloscope instead of reading a slow meter. Second, the J1 header lets us measure each block's current with a meter instead of cutting traces. Third, because only \SI{1.8}{V} logic reaches the chip pins, a \SI{3.3}{V} signal cannot be applied to the chip by mistake.
+
+During assembly and first power-up we found and fixed the following problems:
+\begin{enumerate}
+\item One of the chip's VSS pins was tied to VDD on the board. At power-up the supply rail hit its \SI{5}{mA} current limit, so we reworked the connection before going further.
+\item The supply pin (V+) and the signal input of the input buffer were swapped. We fixed this by hand and moved the buffer's V$-$ pin to a $-$\SI{5}{V} rail. The BUF634A's output cannot come closer than about \SIrange{1.6}{1.8}{V} to either supply rail, so with V$-$ at ground it could not produce \SIrange{1.7}{1.9}{V}. We also grounded the shield of the VIN SMA connector.
+\item Two VOUT solder joints were not connected to their pads. We applied solder flux to both joints and resoldered them.
+\item We placed a \SI{0.1}{nF} capacitor for the output compensation (C13) by accident instead of the \SI{10}{\micro\farad} used in simulation, and replaced it with \SI{10}{\micro\farad}.
+\item For the same headroom reason as the input buffer, the output buffer cannot reproduce the \SI{1.2}{V} output with V$-$ at ground. VOUT should therefore be measured directly at TP4 and TP5 instead of at J9.
+\item The labels on the EN\_IN half of J8 are swapped, so the jumpers must be set by pin number.
+\end{enumerate}
+In a board respin, we would give both buffers a negative supply rail and add an option to disconnect the output buffer from the load bank.
+
+%=====================================================================
+\section{Assembly}\label{sec:assembly}
+%=====================================================================
+We assembled the board in the lab in four steps: applying solder paste through a stencil, placing the surface-mount parts, reflowing the board in an oven, and inspecting and checking the joints before hand-soldering the through-hole parts.
+\textit{Solder paste and placement.} The stencil is a single metal sheet that covers the entire board, with an opening over every surface-mount pad. We laid it flat over the board, using scrap PCBs of the same thickness around the edges to support it, and spread solder paste across it with a hard plastic card. After lifting the stencil, we placed each surface-mount part on its pads with tweezers, and checked that pin~1 of every IC, including the QFN-32 chip, matched the silkscreen.
+
+\textit{Reflow.} We moved the board carefully into the reflow oven, placed the oven's temperature sensor at about the same height as the chip package, and ran the default reflow cycle.
+
+\textit{Inspection and checks.} We first inspected the joints under magnification, looking in particular for solder bridges between the QFN-32 pins. We then checked continuity from every QFN-32 pin to a point elsewhere on its net, and spot-checked neighboring pins for shorts. The meter's test voltage was kept below \SI{2}{V} so that it could not damage the chip.
+
+\textit{Through-hole parts and final checks.} Last, we hand-soldered the through-hole parts: the banana jacks, SMA connectors, headers, and test points. Before applying power, we checked continuity between the ground plane and the ground connections and between the VIN plane and the supply connections, confirmed that the optional jumper positions were open, and checked for a short between VDD and ground. The problems we found during assembly and first power-up, and how we fixed them, are listed in Section~\ref{sec:summary}.
+
+
+%=====================================================================
+\section{Test Setup}\label{sec:test}
+%=====================================================================
+
+
+%=====================================================================
+\section{Discussion}\label{sec:discussion}
+%=====================================================================
+
+
+\section*{Acknowledgment}
+We thank Professor Sideris and the EE~372/372B teaching staff for their guidance, TSMC for access to the process design kit, and MUSE Semiconductor for the multi-project wafer tapeout and fabrication.
+
+\begin{thebibliography}{1}
+\bibitem{razavi} B.~Razavi, ``The bandgap reference [A circuit for all seasons],'' \emph{IEEE Solid-State Circuits Mag.}, vol.~8, no.~3, pp.~9--12, 2016.
+\bibitem{rincon} G.~A. Rinc\'on-Mora and P.~E. Allen, ``A low-voltage, low quiescent current, low drop-out regulator,'' \emph{IEEE J. Solid-State Circuits}, vol.~33, no.~1, pp.~36--44, Jan. 1998.
+\bibitem{kicad} KiCad EDA, version 10.0. [Online]. Available: \url{https://www.kicad.org}
+\bibitem{fxlp34} onsemi, ``FXLP34 single-bit uni-directional translator,'' datasheet.
+\bibitem{fdv305n} onsemi, ``FDV305N N-channel MOSFET,'' datasheet.
+\bibitem{buf634a} Texas Instruments, ``BUF634A 36-V, 250-mA, 210-MHz unity-gain buffer,'' datasheet. [Online]. Available: \url{https://www.ti.com/lit/ds/symlink/buf634a.pdf}
+\bibitem{tmp235} Texas Instruments, ``TMP235 analog output temperature sensor,'' datasheet. [Online]. Available: \url{https://www.ti.com/lit/ds/symlink/tmp235.pdf}
+\end{thebibliography}
+
+\end{document}
