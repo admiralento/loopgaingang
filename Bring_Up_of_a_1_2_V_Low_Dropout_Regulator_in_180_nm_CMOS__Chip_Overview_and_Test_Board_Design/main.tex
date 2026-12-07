@@ -66,15 +66,16 @@ On top of the standard LDO, we added three features to make the chip safer to st
 \end{itemize}
 
 \subsection{Layout and Packaging}
-The die measures \SI{740}{\micro\metre} $\times$ \SI{740}{\micro\metre} (Fig.~\ref{fig:die}). The pass PMOS and the OTA sit next to the VDD and VOUT pads, which keeps the high-current path short. Several pads are used for each supply and for ground to lower the resistance and the bond-wire inductance. The design passed DRC and LVS and was taped out in TSMC 180-nm CMOS through MUSE Semiconductor. The die comes in a 32-pin, \SI{7}{mm} $\times$ \SI{7}{mm} QFN package.
+The die measures \SI{740}{\micro\metre} $\times$ \SI{740}{\micro\metre}. Fig.~\ref{fig:die} shows its layout, a micrograph of a fabricated die, and the pad map. The pass PMOS and the OTA sit next to the VDD and VOUT pads, which keeps the high-current path short. Several pads are used for each supply and for ground to lower the resistance and the bond-wire inductance. The design passed DRC and LVS and was taped out in TSMC 180-nm CMOS through MUSE Semiconductor. The die comes in a 32-pin, \SI{7}{mm} $\times$ \SI{7}{mm} QFN package.
 
-\begin{figure}[!t]
+\begin{figure*}[!t]
 \centering
-\subfloat[]{\includegraphics[width=0.47\columnwidth]{chip_layout.png}\label{fig:die_a}}\hfill
-\subfloat[]{\includegraphics[width=0.51\columnwidth]{chip_pinmap.png}\label{fig:die_b}}
-\caption{(a) Top-level layout of the \SI{740}{\micro\metre}-square die. (b) Floorplan and pad map, showing the separate supply pads for the BGR, OTA, and enable blocks.}
+\subfloat[]{\includegraphics[height=2.1in]{design_image.png}\label{fig:die_a}}\hfill
+\subfloat[]{\includegraphics[height=2.1in]{die_image.jpeg}\label{fig:die_photo}}\hfill
+\subfloat[]{\includegraphics[height=2.1in]{chip_pinmap.png}\label{fig:die_b}}
+\caption{(a) Top-level layout of the \SI{740}{\micro\metre}-square die. (b) Micrograph of a fabricated die. (c) Floorplan and pad map, showing the separate supply pads for the BGR, OTA, and enable blocks.}
 \label{fig:die}
-\end{figure}
+\end{figure*}
 
 \subsection{Post-Layout Performance}
 Table~\ref{tab:chip} lists the performance of the full regulator from simulations with extracted layout parasitics, at the SS, TT, and FF process corners. These simulations include bond-wire and package models. Every metric meets its specification. The phase margin (a measure of loop stability) is about \SI{88}{\degree} at TT for both the light and the heavy load, and stays above \SI{56}{\degree} in every corner, so the output should settle without ringing. These simulated numbers are the targets we will compare against during bring-up.
@@ -361,28 +362,6 @@ Fig.~\ref{fig:temp} shows VREF at TP3 against board temperature from \SI{13}{\ce
 %=====================================================================
 Table~\ref{tab:summary} summarizes every measured result next to its simulated value and, where Table~\ref{tab:chip} sets one, its specification. Every metric with a specification meets it. The rest of this section analyzes where the board and the simulation differ.
 
-\subsection{Output Level and Output Resistance}
-VOUT is a few millivolts below simulation at every load. The output follows the bandgap directly, so a small shift in the bandgap's voltage from process variation would appear at the output unchanged. With one chip we cannot confirm this. The output resistance is roughly twice the simulated value. The multimeter reads VOUT at TP4, before the R1 sense resistor, so R1 is not part of the measurement. The remaining candidates are the bond wire, package, and board trace between the pass device and TP4, and the shared ground return. We have not separated them. A four-wire measurement at the package pins would. Line regulation, which does not depend on these resistances, matches simulation closely. The slope is large for an LDO because the output follows the bandgap with no divider, so the bandgap's own supply sensitivity appears at the output; the simulation predicts this, and it is not a fault of the board.
-
-\subsection{Load-Step Response}
-The board's load-step deviations are smaller than simulated, but its output moves more slowly, peaks later, and takes tens of microseconds to recover, against a few microseconds in simulation. The simulation steps the load current in well under a microsecond. On the board, FETs switch the load-bank resistors, and their gate edge sets how fast the current changes. A slower current edge gives the loop time to respond, which would produce both a smaller and a later peak. We did not capture the current edge itself, so this explanation is unconfirmed; extra capacitance on VOUT from the board and the probes would also slow the response. The absence of ringing on both edges agrees with the large simulated phase margin.
-
-\subsection{Power-Supply Rejection}
-Up to \SI{100}{kHz} the measured PSRR follows the shape of the extracted simulation and matches it at \SI{100}{Hz} and \SI{10}{kHz}. Around \SI{1}{kHz} the board rejects less than simulated, and we have not yet found why. The dip at \SI{46.4}{kHz} falls exactly where the measurement changes from the AD2 to the spectrum analyzer, so it is probably an artifact of the change of instrument. We do not trust the fall above \SI{200}{kHz}, because of the limitations of the lab equipment at those frequencies. PSRR at full load is also missing: the runs at \SI{20}{mA} failed because the buffer's drop left no room for the sine below the \SI{1.9}{V} limit.
-
-\subsection{Shutdown Current}
-The disabled current is several times the simulated value and rises with VIN. It is not in the bandgap or the error amplifier, whose rails read below the meter's floor when disabled. That leaves the VDD rail (the pass device), the enable chain, and leakage on the board. We have not measured the VDD rail alone, so the source is still open.
-
-\subsection{Start-Up Delay}
-Shutdown matches simulation because it is set by the output capacitor discharging into the load, which the board and the simulation share. Start-up does not. Almost all of the difference is the initial delay: the simulated output sits at exactly \SI{0}{V} for most of its \SI{2.32}{ms} delay before it moves, while the board's output starts almost at once. The extracted simulation's exports include only VOUT and the enable input, not the bias, bandgap start-up, or pass-gate nodes, so we cannot yet tell what holds the simulated output off. It may be something the extraction adds. One earlier board run with the same capacitor showed a much longer delay that has not been explained and did not recur.
-
-\subsection{Enable Threshold and Hysteresis}
-The board's enable threshold is higher than simulated and has far more hysteresis. The board's EN\_OUT also shows a shelf: it leaves \SI{0}{V} near the simulated threshold, pauses partway up, and finishes switching at the higher threshold. That suggests the comparator itself switches where simulated, and that the stage after it, or whatever EN\_OUT drives, adds the offset and the hysteresis. This is an inference from the waveform. Probing the comparator's output would settle it. The simulated chatter could not be checked: it lasts less than one AD2 sample in this test. The extra hysteresis helps in practice, because it keeps a slow or noisy enable input from toggling the regulator.
-
-\subsection{Reference Against Temperature}
-The measured VREF drifts less than simulated over the same range. Two cautions limit how much we read into this. The TMP235 measures the board beside the package, and the die may be at a different temperature, especially while the heater ramps. Also, the cold and hot runs do not overlap in temperature, so a shift in VREF between the two setups cannot be ruled out. A run that starts the hot ramp inside the cold run's range would check both.
-
-\subsection{Open Items and Conclusion}
 \begin{table*}[!t]
 \centering
 \caption{Simulation vs.\ Measurement (JAFWAK Board, $V_\text{IN} = \SI{1.8}{V}$ Unless Noted)}
@@ -440,6 +419,28 @@ VREF drift (box method) & ppm/\si{\celsius} & --- & 65 & 29 \\
 \end{tabular}
 \end{table*}
 
+\subsection{Output Level and Output Resistance}
+VOUT is a few millivolts below simulation at every load. The output follows the bandgap directly, so a small shift in the bandgap's voltage from process variation would appear at the output unchanged. With one chip we cannot confirm this. The output resistance is roughly twice the simulated value. The multimeter reads VOUT at TP4, before the R1 sense resistor, so R1 is not part of the measurement. The remaining candidates are the bond wire, package, and board trace between the pass device and TP4, and the shared ground return. We have not separated them. A four-wire measurement at the package pins would. Line regulation, which does not depend on these resistances, matches simulation closely. The slope is large for an LDO because the output follows the bandgap with no divider, so the bandgap's own supply sensitivity appears at the output; the simulation predicts this, and it is not a fault of the board.
+
+\subsection{Load-Step Response}
+The board's load-step deviations are smaller than simulated, but its output moves more slowly, peaks later, and takes tens of microseconds to recover, against a few microseconds in simulation. The simulation steps the load current in well under a microsecond. On the board, FETs switch the load-bank resistors, and their gate edge sets how fast the current changes. A slower current edge gives the loop time to respond, which would produce both a smaller and a later peak. We did not capture the current edge itself, so this explanation is unconfirmed; extra capacitance on VOUT from the board and the probes would also slow the response. The absence of ringing on both edges agrees with the large simulated phase margin.
+
+\subsection{Power-Supply Rejection}
+Up to \SI{100}{kHz} the measured PSRR follows the shape of the extracted simulation and matches it at \SI{100}{Hz} and \SI{10}{kHz}. Around \SI{1}{kHz} the board rejects less than simulated, and we have not yet found why. The dip at \SI{46.4}{kHz} falls exactly where the measurement changes from the AD2 to the spectrum analyzer, so it is probably an artifact of the change of instrument. We do not trust the fall above \SI{200}{kHz}, because of the limitations of the lab equipment at those frequencies. PSRR at full load is also missing: the runs at \SI{20}{mA} failed because the buffer's drop left no room for the sine below the \SI{1.9}{V} limit.
+
+\subsection{Shutdown Current}
+The disabled current is several times the simulated value and rises with VIN. It is not in the bandgap or the error amplifier, whose rails read below the meter's floor when disabled. That leaves the VDD rail (the pass device), the enable chain, and leakage on the board. We have not measured the VDD rail alone, so the source is still open.
+
+\subsection{Start-Up Delay}
+Shutdown matches simulation because it is set by the output capacitor discharging into the load, which the board and the simulation share. Start-up does not. Almost all of the difference is the initial delay: the simulated output sits at exactly \SI{0}{V} for most of its \SI{2.32}{ms} delay before it moves, while the board's output starts almost at once. The extracted simulation's exports include only VOUT and the enable input, not the bias, bandgap start-up, or pass-gate nodes, so we cannot yet tell what holds the simulated output off. It may be something the extraction adds. One earlier board run with the same capacitor showed a much longer delay that has not been explained and did not recur.
+
+\subsection{Enable Threshold and Hysteresis}
+The board's enable threshold is higher than simulated and has far more hysteresis. The board's EN\_OUT also shows a shelf: it leaves \SI{0}{V} near the simulated threshold, pauses partway up, and finishes switching at the higher threshold. That suggests the comparator itself switches where simulated, and that the stage after it, or whatever EN\_OUT drives, adds the offset and the hysteresis. This is an inference from the waveform. Probing the comparator's output would settle it. The simulated chatter could not be checked: it lasts less than one AD2 sample in this test. The extra hysteresis helps in practice, because it keeps a slow or noisy enable input from toggling the regulator.
+
+\subsection{Reference Against Temperature}
+The measured VREF drifts less than simulated over the same range. Two cautions limit how much we read into this. The TMP235 measures the board beside the package, and the die may be at a different temperature, especially while the heater ramps. Also, the cold and hot runs do not overlap in temperature, so a shift in VREF between the two setups cannot be ruled out. A run that starts the hot ramp inside the cold run's range would check both.
+
+\subsection{Open Items and Conclusion}
 The measurements still open are PSRR above \SI{200}{kHz} and at full load, the source of the shutdown current, the enable-threshold offset, and the load-step current edge. A board respin with a negative rail for both buffers, as noted in Section~\ref{sec:summary}, would remove the headroom limit that kept the line step and the PSRR run below \SI{20}{mA}.
 
 The chip works as designed. It regulates at \SI{1.196}{V}, meets every specification we measured, and its quiescent current, line regulation, line transient, low-frequency PSRR, and shutdown time match the post-layout simulation closely. The separate supply pins and the J1 header let us measure each block's current on its own, and the scripted bench let us repeat each test after every board change and catch setup problems in the data instead of in the report. The differences we found (output resistance, start-up delay, enable threshold, shutdown current) are each small compared with the specifications, and each has a specific measurement that would explain it.
