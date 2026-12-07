@@ -73,7 +73,7 @@ kind = "load-reg"
 title = "Load regulation"
 sim = "../sim_results/load_reg.csv"
 measured = "../char_results/20261117-171305_JAFWAK_load-reg"
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 sim_axis = "both"
 
@@ -83,7 +83,7 @@ kind = "line-reg"
 title = "Line regulation"
 sim = "../sim_results/line_reg_iload_0.001.csv"   # iload = 1 mA, from export_sims.ocn
 measured = "../char_results/20261117-181032_JAFWAK_line-reg"
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
 sim_axis = "both"
@@ -94,7 +94,7 @@ kind = "line-reg"
 title = "Line regulation"
 sim = "../sim_results/line_reg_iload_0.02.csv"   # iload = 20 mA, from export_sims.ocn
 measured = "../char_results/20261117-175623_JAFWAK_line-reg"   # load code 22, 20.04 mA
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 zoom_x = [1.7, 1.9]
 sim_axis = "both"
@@ -105,7 +105,7 @@ kind = "load-tran"
 title = "Load transient"
 sim = "../sim_results/load_tran.csv"   # 0.202 s / 0.207 s load steps; the enable after 0.30 s isn't used
 measured = "../char_results/20261117-174422_JAFWAK_load-tran"
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK, 64 averages)"
 sim_edges = [0.202, 0.207]
 window_us = [-10, 100]
@@ -119,7 +119,7 @@ title = "Enable"
 sim = "../sim_results/en_tran.csv"   # 259 Ω load (bench code 5, as this run); EN on at 0.5000025 s, off at 0.30005 s
 measured = "../char_results/20261204-122746_JAFWAK_enable-startup"   # enable-startup --no-xscope (AD2 only), copied from results/
 # C_OUT = 10 µF, as on 12-02. VOUT leaves 0 V ~0.25 ms after EN (sim PEX: ~2.2 ms; 12-02 run: ~11 ms)
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK, 8 averages)"
 sim_edges = [0.5000025, 0.30005]
 window_us = [-1500, 17500]                                  # within the measured capture (-1998 to 17988 µs)
@@ -134,7 +134,7 @@ sim = "../sim_results/en_tran_sine.csv"   # 1 kHz, 0-1.8 V sine on /en_analog; 1
 sim_signal = "/en"                        # EN_OUT
 sim_input = "/en_analog"                  # EN_AIN
 measured = "../char_results/20261204-115118_JAFWAK_enable-sine"   # enable-sine --shape sine, copied from results/
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 
 [[figure]]
@@ -143,7 +143,7 @@ kind = "line-tran"
 title = "Line transient"
 sim = "../sim_results/line_tran.csv"   # VIN square, 6.5 µs edges, 15 ms period; the enable after 0.30 s isn't used
 measured = "../char_results/20261119-183852_JAFWAK_line-tran"
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK, 16 averages)"
 sim_edges = [0.202, 0.2070065]   # each edge's start: the fall begins after the 6.5 µs rise and the 5 ms width
 window_us = [-1000, 5000]        # to the sim's next edge, 5 ms later (the measured long capture)
@@ -158,7 +158,7 @@ sim = "../sim_results/temp.csv"
 sim_signal = "/vref"
 measured_signal = "vref"           # the DMM at TP3 (10 GΩ); the run's VOUT is the AD2's
 measured = "../char_results/20261121-200121_JAFWAK_temp-curve"   # the cold and hot runs joined
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK, DMM at TP3; TMP235 temperature)"
 zoom_x = [10, 65]              # the measured range, 13 to 60 °C
 sim_axis = "both"
@@ -171,7 +171,7 @@ measured = "../char_results/20261120-143925_JAFWAK_psrr"   # --meter sa: AD2 to 
 # PEX, TT: the extracted LDO in the same testbench, run on its own (report/README.md, "PEX PSRR and IQ")
 sim = "../sim_results/psrr.csv"
 sim_signal = "PSRR:/vcc:/vout"
-sim_label = "Simulation (PEX, tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 
 [[figure]]
@@ -188,13 +188,13 @@ measured_rails = [
 sim = "../sim_results/iq_enabled.csv"
 sim_disabled = "../sim_results/iq_disabled.csv"
 sim_signal = "-I:V0:p"
-sim_label = "Simulation (PEX, tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 
 [summary]
 name = "summary"
 title = "Simulation vs. measurement"
-sim_label = "Simulation (tt)"
+sim_label = "PEX sim (tt)"
 measured_label = "Measured (JAFWAK)"
 enable = "enable"   # the 2026-12-04 run (10 µF C_OUT, as the sim)
 enable_sine = "en_sine"   # comparator thresholds and EN_OUT chatter

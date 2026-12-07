@@ -1,4 +1,4 @@
-metric,unit,Simulation (tt),Measured (JAFWAK)
+metric,unit,PEX sim (tt),Measured (JAFWAK)
 Start-up delay (EN to 10 % VOUT),ms,2.32,0.28
 Start-up time (EN to 99 % VOUT),ms,6.00,2.25
 Shutdown time (EN to 10 % VOUT),ms,4.99,5.30
