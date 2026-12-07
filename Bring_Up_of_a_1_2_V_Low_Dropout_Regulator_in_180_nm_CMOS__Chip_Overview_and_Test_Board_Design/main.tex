@@ -274,14 +274,14 @@ A second script draws every figure in this section and the summary table in Sect
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.68\textwidth]{results/load_tran.pdf}
+\includegraphics[width=0.66\textwidth]{results/load_tran.pdf}
 \caption{Load transient, \SIrange{1}{20}{mA} and back, at $V_\text{IN} = \SI{1.8}{V}$: each edge (left) and a zoom on its first microseconds (right). Measured: 64 averaged AD2 captures.}
 \label{fig:loadtran}
 \end{figure*}
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.68\textwidth]{results/line_tran.pdf}
+\includegraphics[width=0.66\textwidth]{results/line_tran.pdf}
 \caption{Line transient, VIN stepped between \SI{1.75}{V} and \SI{1.85}{V} through the BUF634A at \SI{18.3}{mA}. Measured: 16 averaged AD2 captures.}
 \label{fig:linetran}
 \end{figure*}
@@ -314,7 +314,7 @@ A second script draws every figure in this section and the summary table in Sect
 \subsection{DC Regulation}
 Fig.~\ref{fig:loadreg} shows VOUT against load current at \SI{1.8}{V} input. VOUT is \SI{1.196}{V} enabled, against \SI{1.203}{V} in the extracted simulation, inside the \SIrange{1.15}{1.25}{V} specification. From \SI{1.0}{mA} to \SI{19.9}{mA} the output falls \SI{4.13}{mV}, against \SI{2.18}{mV} simulated and the \SI{15}{mV} limit. The output resistance is \SI{0.219}{\ohm} against \SI{0.115}{\ohm}.
 
-Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. Since the simulated value meets the line-regulation specification in Table~\ref{tab:chip}, the measured one does too. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
+Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. The specification in Table~\ref{tab:chip}, \SI{15}{mV} over the \SI{0.2}{V} from \SIrange{1.7}{1.9}{V}, is a slope of \SI{75}{mV/V}, so the measured line regulation meets it at both loads. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
 
 \begin{figure*}[!t]
 \centering
@@ -394,18 +394,18 @@ Metric & Unit & Spec & PEX Sim.\ (TT) & Measured \\
 \midrule
 \multicolumn{5}{@{}l}{\textit{DC regulation}} \\
 VOUT, enabled & V & 1.15--1.25 & 1.203 & 1.196 \\
-Line regulation at \SI{1}{mA} (\SIrange{1.7}{1.9}{V} fit) & mV/V & --- & 46.8 & 46.9 \\
-Line regulation at \SI{20}{mA} (\SIrange{1.7}{1.9}{V} fit) & mV/V & --- & 48.6 & 49.2 \\
+Line regulation at \SI{1}{mA} (\SIrange{1.7}{1.9}{V} fit) & mV/V & $<75^\S$ & 46.8 & 46.9 \\
+Line regulation at \SI{20}{mA} (\SIrange{1.7}{1.9}{V} fit) & mV/V & $<75^\S$ & 48.6 & 49.2 \\
 Dropout at \SI{1}{mA} (VOUT \SI{1}{\percent} low) & mV & --- & 374 & 409 \\
 Dropout at \SI{20}{mA} (VOUT \SI{1}{\percent} low) & mV & --- & 433 & 473 \\
-Load regulation, \SIrange{1.0}{19.9}{mA} (VOUT change) & mV & $<15$ & $-2.18$ & $-4.13$ \\
+Load regulation, \SIrange{1.0}{19.9}{mA} (VOUT change) & mV & $|{\cdot}|<15$ & $-2.18$ & $-4.13$ \\
 Output resistance, \SIrange{1.0}{19.9}{mA} & \si{\ohm} & --- & 0.115 & 0.219 \\
 \midrule
 \multicolumn{5}{@{}l}{\textit{Transients}} \\
-Load step up, \SIrange{1}{20}{mA}: drop & mV & $<15$ & $-12.41$ & $-6.92$ \\
-Load step down, \SIrange{20}{1}{mA}: overshoot & mV & $<15$ & 9.87 & 6.31 \\
-VIN step up, \SIrange{1.75}{1.85}{V}: overshoot & mV & $<15$ & 4.78 & 4.69 \\
-VIN step down, \SIrange{1.85}{1.75}{V}: drop & mV & $<15$ & $-4.76$ & $-4.65$ \\
+Load step up, \SIrange{1}{20}{mA}: drop & mV & $|{\cdot}|<15$ & $-12.41$ & $-6.92$ \\
+Load step down, \SIrange{20}{1}{mA}: overshoot & mV & $|{\cdot}|<15$ & 9.87 & 6.31 \\
+VIN step up, \SIrange{1.75}{1.85}{V}: overshoot & mV & $|{\cdot}|<15$ & 4.78 & 4.69 \\
+VIN step down, \SIrange{1.85}{1.75}{V}: drop & mV & $|{\cdot}|<15$ & $-4.76$ & $-4.65$ \\
 \midrule
 \multicolumn{5}{@{}l}{\textit{PSRR} (\SI{1}{mA} load)} \\
 PSRR at \SI{100}{Hz} & dB & --- & 27.7 & 26.8 \\
@@ -435,7 +435,8 @@ EN\_OUT chatter (extra edges per switch) & --- & --- & 14.0 & 0.0$^\ddagger$ \\
 VREF span & mV & --- & 3.67 & 1.62 \\
 VREF drift (box method) & ppm/\si{\celsius} & --- & 65 & 29 \\
 \bottomrule
-\multicolumn{5}{@{}l}{\scriptsize $^\dagger$Not trusted due to lab equipment limitations.\quad $^\ddagger$None seen at the AD2's \SI{2}{MS/s}; the simulated chatter is faster than one sample.}
+\multicolumn{5}{@{}l}{\scriptsize $^\S$\SI{15}{mV} over \SIrange{1.7}{1.9}{V} (Table~\ref{tab:chip}), as a slope.\quad $^\dagger$Not trusted due to lab equipment limitations.} \\
+\multicolumn{5}{@{}l}{\scriptsize $^\ddagger$None seen at the AD2's \SI{2}{MS/s}; the simulated chatter is faster than one sample.}
 \end{tabular}
 \end{table*}
 
