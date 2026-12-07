@@ -66,14 +66,14 @@ On top of the standard LDO, we added three features to make the chip safer to st
 \end{itemize}
 
 \subsection{Layout and Packaging}
-The die measures \SI{740}{\micro\metre} $\times$ \SI{740}{\micro\metre}. Fig.~\ref{fig:die} shows its layout, a micrograph of a fabricated die, and the pad map. The pass PMOS and the OTA sit next to the VDD and VOUT pads, which keeps the high-current path short. Several pads are used for each supply and for ground to lower the resistance and the bond-wire inductance. The design passed DRC and LVS and was taped out in TSMC 180-nm CMOS through MUSE Semiconductor. The die comes in a 32-pin, \SI{7}{mm} $\times$ \SI{7}{mm} QFN package.
+The die measures \SI{740}{\micro\metre} $\times$ \SI{740}{\micro\metre}. Fig.~\ref{fig:die} shows the floorplan and pad map, the final layout, and a micrograph of a fabricated die. The pass PMOS and the OTA sit next to the VDD and VOUT pads, which keeps the high-current path short. Several pads are used for each supply and for ground to lower the resistance and the bond-wire inductance. The design passed DRC and LVS and was taped out in TSMC 180-nm CMOS through MUSE Semiconductor. The die comes in a 32-pin, \SI{7}{mm} $\times$ \SI{7}{mm} QFN package.
 
 \begin{figure*}[!t]
 \centering
-\subfloat[]{\includegraphics[height=2.1in]{design_image.png}\label{fig:die_a}}\hfill
-\subfloat[]{\includegraphics[height=2.1in]{die_image.jpeg}\label{fig:die_photo}}\hfill
-\subfloat[]{\includegraphics[height=2.1in]{chip_pinmap.png}\label{fig:die_b}}
-\caption{(a) Top-level layout of the \SI{740}{\micro\metre}-square die. (b) Micrograph of a fabricated die. (c) Floorplan and pad map, showing the separate supply pads for the BGR, OTA, and enable blocks.}
+\subfloat[]{\includegraphics[height=2.1in]{chip_pinmap.png}\label{fig:die_floorplan}}\hfill
+\subfloat[]{\includegraphics[height=2.1in]{design_image.png}\label{fig:die_layout}}\hfill
+\subfloat[]{\includegraphics[height=2.1in]{die_image.jpeg}\label{fig:die_photo}}
+\caption{(a) Floorplan and pad map, showing the separate supply pads for the BGR, OTA, and enable blocks. (b) Top-level layout of the \SI{740}{\micro\metre}-square die. (c) Micrograph of a fabricated die.}
 \label{fig:die}
 \end{figure*}
 
