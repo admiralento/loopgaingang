@@ -10,7 +10,8 @@
 \usepackage{xcolor}
 \usepackage[hidelinks]{hyperref}
 
-\sisetup{range-phrase=--, range-units=single}
+% numbers and units in the surrounding text font (bold in the abstract, Times in the body)
+\sisetup{range-phrase=--, range-units=single, mode=text, reset-text-series=false, reset-text-shape=false}
 \graphicspath{{figures/}}
 
 % let full-width figures share a page with text, so they stay near their discussion
@@ -257,7 +258,7 @@ Two rules shaped the software. First, nothing saved or plotted is filled in or a
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.7\textwidth]{results/load_reg.pdf}
+\includegraphics[width=0.62\textwidth]{results/load_reg.pdf}
 \caption{Load regulation at $V_\text{IN} = \SI{1.8}{V}$: extracted-layout simulation (TT) and the board. VOUT measured on the multimeter at TP4.}
 \label{fig:loadreg}
 \end{figure*}
@@ -275,7 +276,7 @@ A second script draws every figure in this section and the summary table in Sect
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.66\textwidth]{results/load_tran.pdf}
+\includegraphics[width=0.64\textwidth]{results/load_tran.pdf}
 \caption{Load transient, \SIrange{1}{20}{mA} and back, at $V_\text{IN} = \SI{1.8}{V}$: each edge (left) and a zoom on its first microseconds (right). Measured: 64 averaged AD2 captures.}
 \label{fig:loadtran}
 \end{figure*}
