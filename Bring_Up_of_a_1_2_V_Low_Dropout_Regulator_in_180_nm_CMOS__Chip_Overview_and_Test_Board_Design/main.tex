@@ -11,7 +11,8 @@
 \usepackage[hidelinks]{hyperref}
 
 % numbers and units in the surrounding text font (bold in the abstract, Times in the body)
-\sisetup{range-phrase=--, range-units=single, mode=text, reset-text-series=false, reset-text-shape=false}
+\sisetup{range-phrase=--, range-units=single, mode=text, reset-text-series=false, reset-text-shape=false,
+  text-ohm=\ensuremath{\Omega}}  % Times has no text-mode ohm glyph
 \graphicspath{{figures/}}
 
 % let full-width figures share a page with text, so they stay near their discussion
@@ -43,7 +44,7 @@ Low-dropout regulator, bandgap reference, chip bring-up, printed circuit board, 
 %=====================================================================
 An LDO regulator holds its output voltage steady while the input voltage and the load current change. It does this with a feedback loop: an error amplifier compares the output to a reference voltage and adjusts the gate of a large pass transistor. Our LDO was designed and taped out in EE~372. In EE~372B we built the hardware needed to test it: a printed circuit board (PCB) and a bring-up procedure that goes from low-risk checks to full characterization.
 
-This report covers the chip (Section~\ref{sec:chip}) and the design of the test board (Section~\ref{sec:pcb}). Section~\ref{sec:summary} summarizes the board's main design choices and the problems we found in it, and Section~\ref{sec:assembly} describes assembly. Section~\ref{sec:test} describes the scripted test setup and compares each measurement with simulation and the specifications. Section~\ref{sec:discussion} analyzes the differences and summarizes the results.
+Section~\ref{sec:chip} describes the chip, and Section~\ref{sec:pcb} the design of the test board. Section~\ref{sec:summary} summarizes the board's main design choices and the problems we found in it, and Section~\ref{sec:assembly} describes assembly. Section~\ref{sec:powerup} describes the first power-up. Section~\ref{sec:test} describes the scripted test setup and compares each measurement with simulation and the specifications. Section~\ref{sec:discussion} analyzes the differences and summarizes the results.
 
 %=====================================================================
 \section{Chip Overview}\label{sec:chip}
@@ -131,7 +132,7 @@ The board had to (i)~power the chip from either a clean DC supply or a signal so
 
 \textit{Enable and logic.} Header J6 selects the source of EN\_AIN: VIN, ground, an SMA input for a function generator (J2), or the AD2. Header J8 selects the sources of EN\_IN and $\overline{\text{EN\_IN}}$: the chip's own enable chain, the AD2, or a fixed high or low level. Each enable pin has a \SI{1}{\kilo\ohm} series resistor (R21--R23). Two FXLP34 translators~\cite{fxlp34} take their low side from the chip's input supply, which converts the AD2's \SI{3.3}{V} logic to \SI{1.8}{V}. AD2 digital lines reach the chip only through these translators.
 
-\textit{Load bank, output buffer, and temperature sensor.} Closing J10 connects the output to a load bank of five binary-weighted branches. Each branch is an FDV305N NMOS switch~\cite{fdv305n} in series with a resistor between \SI{15.4}{\ohm} and \SI{250}{\ohm}. At \SI{1.204}{V}, bits B0--B2 draw about \SI{4.8}{mA}, \SI{9.6}{mA}, and \SI{19.3}{mA}. The AD2 drives the five gates through J13, and \SI{10}{\kilo\ohm} pull-down resistors keep every branch off while the gates are not driven. A second BUF634A, the output buffer~\cite{buf634a}, copies the output to an SMA connector (J9) through a \SI{47}{\ohm} resistor. A TMP235 analog temperature sensor~\cite{tmp235} next to the chip reports the board temperature at TP7 for the temperature tests. Large Keystone 5016 test points are placed on every node we probe.
+\textit{Load bank, output buffer, and temperature sensor.} Closing J10 connects the output to a load bank of five switched branches. Each branch is an FDV305N NMOS switch~\cite{fdv305n} in series with a resistor. The resistors are chosen for a \SIrange{1}{20}{mA} sweep: \SI{1200}{\ohm}, \SI{680}{\ohm}, \SI{330}{\ohm}, \SI{150}{\ohm}, and \SI{82}{\ohm} for bits B0--B4, which draw \SI{1.00}{mA}, \SI{1.76}{mA}, \SI{3.64}{mA}, \SI{8.00}{mA}, and \SI{14.63}{mA} at \SI{1.2}{V}. Each bit draws more than all the bits below it combined, so the load rises with the code, from 0 to \SI{19.3}{mA} in steps of about \SI{1}{mA} over codes 0--21. The AD2 drives the five gates through J13, and \SI{10}{\kilo\ohm} pull-down resistors keep every branch off while the gates are not driven. A second BUF634A, the output buffer~\cite{buf634a}, copies the output to an SMA connector (J9) through a \SI{47}{\ohm} resistor. A TMP235 analog temperature sensor~\cite{tmp235} next to the chip reports the board temperature at TP7 for the temperature tests. Large Keystone 5016 test points are placed on every node we probe.
 
 \begin{figure*}[!t]
 \centering
@@ -184,10 +185,10 @@ Three design choices make the board easier and safer to test. First, the Kelvin-
 
 During assembly and first power-up we found and fixed the following problems:
 \begin{enumerate}
-\item One of the chip's VSS pins was tied to VDD on the board. At power-up the supply rail hit its \SI{5}{mA} current limit, so we reworked the connection before going further.
+\item One of the chip's VSS pins was tied to VDD on the board. At power-up the supply rail hit its \SI{5}{mA} current limit (Section~\ref{sec:powerup}). We reworked the board by cutting the trace that tied the pin to VDD.
 \item The supply pin (V+) and the signal input of the input buffer were swapped. We fixed this by hand and moved the buffer's V$-$ pin to a $-$\SI{5}{V} rail. The BUF634A's output cannot come closer than about \SIrange{1.6}{1.8}{V} to either supply rail, so with V$-$ at ground it could not produce \SIrange{1.7}{1.9}{V}. We also grounded the shield of the VIN SMA connector.
 \item Two VOUT solder joints were not connected to their pads. We applied solder flux to both joints and resoldered them.
-\item We placed a \SI{0.1}{nF} capacitor for the output compensation (C13) by accident instead of the \SI{10}{\micro\farad} used in simulation, and replaced it with \SI{10}{\micro\farad}.
+\item We placed a \SI{0.1}{nF} capacitor for the output compensation (C13) by accident instead of the \SI{10}{\micro\farad} used in simulation. With it, the output was unstable. Reviewing the board, we found the wrong value and replaced it with \SI{10}{\micro\farad}, and the output became stable.
 \item For the same headroom reason as the input buffer, the output buffer cannot reproduce the \SI{1.2}{V} output with V$-$ at ground. VOUT should therefore be measured directly at TP4 and TP5 instead of at J9.
 \item The labels on the EN\_IN half of J8 are swapped, so the jumpers must be set by pin number.
 \end{enumerate}
@@ -197,6 +198,7 @@ In a board respin, we would give both buffers a negative supply rail and add an 
 \section{Assembly}\label{sec:assembly}
 %=====================================================================
 We assembled the board in the lab in four steps: applying solder paste through a stencil, placing the surface-mount parts, reflowing the board in an oven, and inspecting and checking the joints before hand-soldering the through-hole parts.
+
 \textit{Solder paste and placement.} The stencil is a single metal sheet that covers the entire board, with an opening over every surface-mount pad. We laid it flat over the board, using scrap PCBs of the same thickness around the edges to support it, and spread solder paste across it with a hard plastic card. After lifting the stencil, we placed each surface-mount part on its pads with tweezers, and checked that pin~1 of every IC, including the QFN-32 chip, matched the silkscreen.
 
 \textit{Reflow.} We moved the board carefully into the reflow oven, placed the oven's temperature sensor at about the same height as the chip package, and ran the default reflow cycle.
@@ -205,6 +207,11 @@ We assembled the board in the lab in four steps: applying solder paste through a
 
 \textit{Through-hole parts and final checks.} Last, we hand-soldered the through-hole parts: the banana jacks, SMA connectors, headers, and test points. Before applying power, we checked continuity between the ground plane and the ground connections and between the VIN plane and the supply connections, confirmed that the optional jumper positions were open, and checked for a short between VDD and ground. The problems we found during assembly and first power-up, and how we fixed them, are listed in Section~\ref{sec:summary}.
 
+
+%=====================================================================
+\section{Initial Power-Up}\label{sec:powerup}
+%=====================================================================
+For the first power-up we ramped VIN up slowly from \SI{0}{V} with the supply's current limit set to \SI{5}{mA}, so that a fault would show up as the supply reaching its limit before it could damage the chip. The supply reached its limit during the ramp, which led us to the VSS pin tied to VDD (Section~\ref{sec:summary}, item~1). After we reworked the board by cutting that trace, the chip powered up, and we took our first measurements before moving on to the scripted tests in Section~\ref{sec:test}.
 
 %=====================================================================
 \section{Test Setup and Characterization}\label{sec:test}
@@ -245,50 +252,25 @@ The package is written in Python and runs in a project environment managed by \t
 
 Two rules shaped the software. First, nothing saved or plotted is filled in or assumed. Each test checks that it really measured the board: VOUT near its nominal value, the trigger channel stepping by the commanded amount, the stimulus reaching VIN, the meter seeing current. If a check fails, the run still saves its raw data but is marked invalid, and a reading below an instrument's resolution is saved as a bound (for example ``$<\SI{39}{nA}$''). We added this after an early load-transient run with a floating probe produced a convincing plot. Second, every test also runs on a simulator that replaces the instruments with a behavioral model of the LDO and of the bench wiring. The test suite runs each command end to end on it, including deliberately miswired cases, so the software was tested before it touched the chip.
 
-\subsection{Measurement Methods}
-\textit{DC tests.} Load regulation steps the on-board load bank through its codes at \SI{1.8}{V} input and reads VOUT on the multimeter at 10 power-line cycles. Line regulation sweeps VIN at a fixed load. Quiescent current puts the multimeter in series with the input, or in place of a J1 jumper to measure one block's supply, and sweeps VIN with the LDO enabled and then disabled.
-
-\textit{Transients.} The AD2 captures VOUT and averages repeated triggered captures (64 for the load step, 16 for the line step). The load-step trigger is the load bank's own digital line. For the line step, W1 plays a \SI{20}{Hz} square wave through the BUF634A, which we run from \SI{+5}{V} and $-$\SI{5}{V} after the rework in Section~\ref{sec:summary}. Before each step, the script adjusts W1 until VIN measures the requested levels, since the buffer's offset changes with load. To get a fast input edge we removed R6, which takes the \SI{10}{\micro\farad} bulk capacitor off the buffer's output, and tied the buffer's bandwidth pin to V$-$ for its lower output impedance.
-
-\textit{PSRR.} W1 adds a \SI{50}{mV} sine to VIN through the buffer, and a sine fit at the known frequency gives the ripple amplitude on VIN and VOUT. Up to about \SI{20}{kHz} the AD2 measures both. Above that, the output ripple is tens of microvolts, near the AD2's floor, so VOUT is read on the 8591E through the on-board output buffer (U4) and a DC block. A separate calibration run measures the gain of that path, from U4's input to the analyzer, from \SI{30}{kHz} to \SI{1}{MHz}. The PSRR run converts the analyzer's readings with it and checks the result against the AD2 at a frequency both can measure.
-
-\textit{Enable.} The enable-threshold test drives EN\_AIN with a \SI{1}{kHz}, 0--\SI{1.8}{V} sine from W1 and records EN\_OUT. The start-up test steps the enable from the AD2 and captures VOUT on both edges, with the enable as the time reference.
-
-\textit{Temperature.} The board sits under an opaque box. The multimeter reads VREF at TP3, and the AD2 reads the TMP235 next to the chip. For the cold run the board was cooled with ice and allowed to warm back up. For the hot run, a \SI{1}{\ohm} power resistor on the package, driven from the supply's second output, follows a \SI{1}{\celsius/min} ramp to \SI{60}{\celsius} under a PI loop. A cut-off temperature, a lost sensor, or no temperature rise while heating stops the run. The temperature is the board's, read next to the package, not the die's.
+\subsection{Comparison With Simulation}\label{sec:cmp}
+A second script draws every figure in this section and the summary table in Section~\ref{sec:discussion} from the saved runs and the Cadence simulation exports. It never touches an instrument. It refuses invalid or simulated runs, and it refuses a simulation whose load or model library does not match the run it is paired with. In the load- and line-regulation and transient figures, the simulation has its own right-hand axis at the same volts per division as the measurement, offset so that the two curves line up (by the pre-edge level for transients, and by the mean difference for the DC sweeps). This makes the shapes easy to compare. The offset is printed on each panel, nothing is scaled, and the DC difference is also listed in Table~\ref{tab:summary}. The other figures share one axis. Each number in Table~\ref{tab:summary} is computed by the same rule from the simulation and from the measurement. Every simulation uses the extracted (PEX) netlist of the taped-out layout, at the TT corner and \SI{27}{\celsius}.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.62\textwidth]{results/load_reg.pdf}
-\caption{Load regulation at $V_\text{IN} = \SI{1.8}{V}$: extracted-layout simulation (TT) and the board. VOUT measured on the multimeter at TP4.}
+\includegraphics[width=0.58\textwidth]{results/load_reg_own_axis.pdf}
+\caption{Load regulation at $V_\text{IN} = \SI{1.8}{V}$: extracted-layout simulation (TT, right-hand axis) and the board. VOUT measured on the multimeter at TP4.}
 \label{fig:loadreg}
 \end{figure*}
 
 \begin{figure*}[!t]
 \centering
-\subfloat[]{\includegraphics[width=0.49\textwidth]{results/line_reg_1mA.pdf}}\hfill
-\subfloat[]{\includegraphics[width=0.49\textwidth]{results/line_reg_20mA.pdf}}
-\caption{Line regulation at (a) \SI{1}{mA} and (b) \SI{20}{mA}, the full sweep and the \SIrange{1.7}{1.9}{V} regulation range, with each curve's dropout point marked.}
+\subfloat[]{\includegraphics[width=0.49\textwidth]{results/line_reg_1mA_own_axis.pdf}}\hfill
+\subfloat[]{\includegraphics[width=0.49\textwidth]{results/line_reg_20mA_own_axis.pdf}}
+\caption{Line regulation at (a) \SI{1}{mA} and (b) \SI{20}{mA}, the full sweep and the \SIrange{1.7}{1.9}{V} regulation range, with each curve's dropout point marked. Simulation on the right-hand axis.}
 \label{fig:linereg}
 \end{figure*}
 
-\subsection{Comparison With Simulation}
-A second script draws every figure in this section and the summary table in Section~\ref{sec:discussion} from the saved runs and the Cadence simulation exports. It never touches an instrument. It refuses invalid or simulated runs, and it refuses a simulation whose load or model library does not match the run it is paired with. Both curves are plotted exactly as saved, without any shift or scaling, so a DC difference between simulation and measurement is visible. Each number in Table~\ref{tab:summary} is computed by the same rule from the simulation and from the measurement. Every simulation uses the extracted (PEX) netlist of the taped-out layout, at the TT corner and \SI{27}{\celsius}.
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.64\textwidth]{results/load_tran.pdf}
-\caption{Load transient, \SIrange{1}{20}{mA} and back, at $V_\text{IN} = \SI{1.8}{V}$: each edge (left) and a zoom on its first microseconds (right). Measured: 64 averaged AD2 captures.}
-\label{fig:loadtran}
-\end{figure*}
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.66\textwidth]{results/line_tran.pdf}
-\caption{Line transient, VIN stepped between \SI{1.75}{V} and \SI{1.85}{V} through the BUF634A at \SI{18.3}{mA}. Measured: 16 averaged AD2 captures.}
-\label{fig:linetran}
-\end{figure*}
-
-\subsection{Limitations of the Setup}
+\subsection{Limitations of the Setup}\label{sec:lim}
 \begin{itemize}
 \item \textit{One board.} Every result is from one chip on one board, so we cannot separate process variation from systematic differences.
 \item \textit{Input-buffer headroom.} W1 is never set above the chip's \SI{1.9}{V} input limit, and the BUF634A drops more voltage as the load rises. At \SI{20}{mA} there is too little room left for a \SI{1.85}{V} step or a PSRR sine on top of \SI{1.8}{V}, so the line step was taken at \SI{18.3}{mA} and PSRR at \SI{1}{mA}.
@@ -298,6 +280,25 @@ A second script draws every figure in this section and the summary table in Sect
 \item \textit{Board temperature.} The TMP235 reads the board next to the package, not the die, and the hot and cold runs do not overlap in temperature.
 \item \textit{Cross-check scope.} The 54621A cross-check did not produce data in the load- and line-transient runs used here (not found in one, never triggered in the other), so those results rest on the AD2 alone.
 \end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.62\textwidth]{results/load_tran_own_axis.pdf}
+\caption{Load transient, \SIrange{1}{20}{mA} and back, at $V_\text{IN} = \SI{1.8}{V}$: each edge (left) and a zoom on its first microseconds (right). Measured: 64 averaged AD2 captures. Simulation on the right-hand axis.}
+\label{fig:loadtran}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.66\textwidth]{results/line_tran_own_axis.pdf}
+\caption{Line transient, VIN stepped between \SI{1.75}{V} and \SI{1.85}{V} through the BUF634A at \SI{18.3}{mA}. Measured: 16 averaged AD2 captures. Simulation on the right-hand axis.}
+\label{fig:linetran}
+\end{figure*}
+
+\subsection{DC Regulation}\label{sec:dc}
+The load-regulation test steps the on-board load bank through its codes at \SI{1.8}{V} input and reads VOUT on the multimeter at TP4, integrating over 10 power-line cycles. Fig.~\ref{fig:loadreg} shows the result. VOUT is \SI{1.196}{V} enabled, against \SI{1.203}{V} in the extracted simulation, inside the \SIrange{1.15}{1.25}{V} specification. From \SI{1.0}{mA} to \SI{19.9}{mA} the output falls \SI{4.13}{mV}, against \SI{2.18}{mV} simulated and the \SI{15}{mV} limit. The output resistance is \SI{0.219}{\ohm} against \SI{0.115}{\ohm}.
+
+The line-regulation test sweeps VIN at a fixed load and reads VOUT the same way. Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. Over the \SI{0.2}{V} from \SIrange{1.7}{1.9}{V}, those slopes give an output change of \SI{9.38}{mV} at \SI{1}{mA} and \SI{9.84}{mV} at \SI{20}{mA}, under the \SI{15}{mV} specification in Table~\ref{tab:chip}. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
 
 \begin{figure*}[!t]
 \centering
@@ -313,10 +314,10 @@ A second script draws every figure in this section and the summary table in Sect
 \label{fig:iq}
 \end{figure*}
 
-\subsection{DC Regulation}
-Fig.~\ref{fig:loadreg} shows VOUT against load current at \SI{1.8}{V} input. VOUT is \SI{1.196}{V} enabled, against \SI{1.203}{V} in the extracted simulation, inside the \SIrange{1.15}{1.25}{V} specification. From \SI{1.0}{mA} to \SI{19.9}{mA} the output falls \SI{4.13}{mV}, against \SI{2.18}{mV} simulated and the \SI{15}{mV} limit. The output resistance is \SI{0.219}{\ohm} against \SI{0.115}{\ohm}.
+\subsection{Transients}\label{sec:tran}
+For both transients the AD2 captures VOUT and averages repeated triggered captures (64 for the load step, 16 for the line step). The load-step trigger is the load bank's own digital line. Fig.~\ref{fig:loadtran} shows the load step between \SI{1}{mA} and \SI{20}{mA} at \SI{1.8}{V}. The output drops \SI{6.92}{mV} on the step up and overshoots \SI{6.31}{mV} on the step down, against \SI{12.41}{mV} and \SI{9.87}{mV} simulated. Both are under the \SI{15}{mV} specification, and neither edge rings.
 
-Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. Over the \SI{0.2}{V} from \SIrange{1.7}{1.9}{V}, those slopes give an output change of \SI{9.38}{mV} at \SI{1}{mA} and \SI{9.84}{mV} at \SI{20}{mA}, under the \SI{15}{mV} specification in Table~\ref{tab:chip}. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
+For the line step, W1 plays a \SI{20}{Hz} square wave through the BUF634A, which we run from \SI{+5}{V} and $-$\SI{5}{V} after the rework in Section~\ref{sec:summary}. Before each step, the script adjusts W1 until VIN measures the requested levels, since the buffer's offset changes with load. To get a fast input edge we removed R6, which takes the \SI{10}{\micro\farad} bulk capacitor off the buffer's output, and tied the buffer's bandwidth pin to V$-$ for its lower output impedance. The line step (Fig.~\ref{fig:linetran}, \SIrange{1.75}{1.85}{V} at \SI{18.3}{mA}) moves VOUT by \SI{4.69}{mV} up and \SI{4.65}{mV} down, against \SI{4.78}{mV} and \SI{4.76}{mV} simulated and the \SI{15}{mV} limit. In both, VOUT has almost no fast kick at the edge. Over the following millisecond or so it moves to its new level, set by the line-regulation slope and the \SI{0.1}{V} step, so the ``overshoot'' here is the new DC level, not a peak.
 
 \begin{figure*}[!t]
 \centering
@@ -332,10 +333,13 @@ Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \S
 \label{fig:ensine}
 \end{figure*}
 
-\subsection{Transients}
-Fig.~\ref{fig:loadtran} shows the load step between \SI{1}{mA} and \SI{20}{mA} at \SI{1.8}{V}. The output drops \SI{6.92}{mV} on the step up and overshoots \SI{6.31}{mV} on the step down, against \SI{12.41}{mV} and \SI{9.87}{mV} simulated. Both are under the \SI{15}{mV} specification, and neither edge rings.
+\subsection{Power-Supply Rejection}\label{sec:psrr}
+W1 adds a \SI{50}{mV} sine to VIN through the buffer, and a sine fit at the known frequency gives the ripple amplitude on VIN and VOUT. Up to about \SI{20}{kHz} the AD2 measures both. Above that, the output ripple is tens of microvolts, near the AD2's floor, so VOUT is read on the 8591E through the on-board output buffer (U4) and a DC block. A separate calibration run measures the gain of that path, from U4's input to the analyzer, from \SI{30}{kHz} to \SI{1}{MHz}. The PSRR run converts the analyzer's readings with it and checks the result against the AD2 at a frequency both can measure.
 
-The line step (Fig.~\ref{fig:linetran}, \SIrange{1.75}{1.85}{V} at \SI{18.3}{mA}) moves VOUT by \SI{4.69}{mV} up and \SI{4.65}{mV} down, against \SI{4.78}{mV} and \SI{4.76}{mV} simulated and the \SI{15}{mV} limit. In both, VOUT has almost no fast kick at the edge. Over the following millisecond or so it moves to its new level, set by the line-regulation slope and the \SI{0.1}{V} step, so the ``overshoot'' here is the new DC level, not a peak.
+Fig.~\ref{fig:psrr} compares the measured PSRR at \SI{1}{mA} with the extracted-layout simulation. The PSRR is \SI{26.8}{dB} at \SI{100}{Hz}, \SI{35.4}{dB} at \SI{1}{kHz}, and \SI{53.9}{dB} at \SI{10}{kHz}, against \SI{27.7}{dB}, \SI{41.0}{dB}, and \SI{54.4}{dB} simulated. At \SI{10}{kHz} it meets the \SI{40}{dB} specification. Above \SI{200}{kHz} the measured PSRR falls steeply. We do not trust these points because of the limitations of the lab equipment at those frequencies.
+
+\subsection{Supply Current}\label{sec:iq}
+The supply-current test puts the multimeter in series with the input, or in place of a J1 jumper to measure one block's supply, and sweeps VIN with the LDO enabled and then disabled. The quiescent current at \SI{1.8}{V} is \SI{33.6}{\micro\ampere}, against \SI{33.2}{\micro\ampere} in the extracted simulation and the \SI{100}{\micro\ampere} limit (Fig.~\ref{fig:iq}). Because each block has its own supply pin, we could split it: \SI{12.2}{\micro\ampere} in the bandgap and \SI{18.3}{\micro\ampere} in the error amplifier. The rest goes to the pass device's supply and to the AD2 scope input on VOUT, which the simulation also includes as a \SI{1.2}{\micro\ampere} load. Disabled, the chip draws \SI{1.91}{\micro\ampere} against \SI{0.22}{\micro\ampere} simulated. The bandgap and error-amplifier rails both read below the multimeter's floor ($<\SI{0.04}{\micro\ampere}$ and $<\SI{0.09}{\micro\ampere}$).
 
 \begin{figure*}[!t]
 \centering
@@ -344,18 +348,14 @@ The line step (Fig.~\ref{fig:linetran}, \SIrange{1.75}{1.85}{V} at \SI{18.3}{mA}
 \label{fig:temp}
 \end{figure*}
 
-\subsection{Power-Supply Rejection}
-Fig.~\ref{fig:psrr} compares the measured PSRR at \SI{1}{mA} with the extracted-layout simulation. The PSRR is \SI{26.8}{dB} at \SI{100}{Hz}, \SI{35.4}{dB} at \SI{1}{kHz}, and \SI{53.9}{dB} at \SI{10}{kHz}, against \SI{27.7}{dB}, \SI{41.0}{dB}, and \SI{54.4}{dB} simulated. At \SI{10}{kHz} it meets the \SI{40}{dB} specification. Above \SI{200}{kHz} the measured PSRR falls steeply. We do not trust these points because of the limitations of the lab equipment at those frequencies.
+\subsection{Enable}\label{sec:en}
+The start-up test steps the enable from the AD2 and captures VOUT on both edges, with the enable as the time reference. Fig.~\ref{fig:enable} shows VOUT on both enable edges at \SI{4.6}{mA} with the \SI{10}{\micro\farad} output capacitor. VOUT reaches \SI{10}{\percent} \SI{0.28}{ms} after the enable edge and \SI{99}{\percent} at \SI{2.25}{ms}, against \SI{2.32}{ms} and \SI{6.00}{ms} in the extracted simulation and the \SI{500}{ms} specification. After the enable falls, VOUT reaches \SI{10}{\percent} in \SI{5.30}{ms}, against \SI{4.99}{ms} simulated.
 
-\subsection{Supply Current}
-The quiescent current at \SI{1.8}{V} is \SI{33.6}{\micro\ampere}, against \SI{33.2}{\micro\ampere} in the extracted simulation and the \SI{100}{\micro\ampere} limit (Fig.~\ref{fig:iq}). Because each block has its own supply pin, we could split it: \SI{12.2}{\micro\ampere} in the bandgap and \SI{18.3}{\micro\ampere} in the error amplifier. The rest goes to the pass device's supply and to the AD2 scope input on VOUT, which the simulation also includes as a \SI{1.2}{\micro\ampere} load. Disabled, the chip draws \SI{1.91}{\micro\ampere} against \SI{0.22}{\micro\ampere} simulated. The bandgap and error-amplifier rails both read below the multimeter's floor ($<\SI{0.04}{\micro\ampere}$ and $<\SI{0.09}{\micro\ampere}$).
+The enable-threshold test drives EN\_AIN with a \SI{1}{kHz}, 0--\SI{1.8}{V} sine from W1 and records EN\_OUT. The enable comparator (Fig.~\ref{fig:ensine}) switches at \SI{844.3}{mV} rising and \SI{832.4}{mV} falling, against \SI{794.6}{mV} and \SI{794.1}{mV} simulated, so it has \SI{11.9}{mV} of hysteresis against \SI{0.6}{mV}. The board's EN\_OUT showed no extra edges at the AD2's sample rate, while the simulated EN\_OUT chatters after each switch.
 
-\subsection{Enable}
-Fig.~\ref{fig:enable} shows VOUT on both enable edges at \SI{4.6}{mA} with the \SI{10}{\micro\farad} output capacitor. VOUT reaches \SI{10}{\percent} \SI{0.28}{ms} after the enable edge and \SI{99}{\percent} at \SI{2.25}{ms}, against \SI{2.32}{ms} and \SI{6.00}{ms} in the extracted simulation and the \SI{500}{ms} specification. After the enable falls, VOUT reaches \SI{10}{\percent} in \SI{5.30}{ms}, against \SI{4.99}{ms} simulated.
+\subsection{Reference Against Temperature}\label{sec:temp}
+For the temperature tests the board sits under an opaque box. The multimeter reads VREF at TP3, and the AD2 reads the TMP235 next to the chip. For the cold run the board was cooled with ice and allowed to warm back up. For the hot run, a \SI{1}{\ohm} power resistor on the package, driven from the supply's second output, follows a \SI{1}{\celsius/min} ramp to \SI{60}{\celsius} under a PI loop. A cut-off temperature, a lost sensor, or no temperature rise while heating stops the run.
 
-The enable comparator (Fig.~\ref{fig:ensine}) switches at \SI{844.3}{mV} rising and \SI{832.4}{mV} falling, against \SI{794.6}{mV} and \SI{794.1}{mV} simulated, so it has \SI{11.9}{mV} of hysteresis against \SI{0.6}{mV}. The board's EN\_OUT showed no extra edges at the AD2's sample rate, while the simulated EN\_OUT chatters after each switch.
-
-\subsection{Reference Against Temperature}
 Fig.~\ref{fig:temp} shows VREF at TP3 against board temperature from \SI{13}{\celsius} to \SI{60}{\celsius}, from the cold and hot runs combined. Over that range VREF changes by \SI{1.62}{mV}, a box-method drift of \SI{29}{ppm/\celsius}, against \SI{3.67}{mV} and \SI{65}{ppm/\celsius} simulated over the same range. The measured curve peaks inside the range, the shape expected of a bandgap near its zero-temperature-coefficient point. The measured range is narrower than the one behind the drift figure in Table~\ref{tab:chip}, so the two numbers cannot be compared directly.
 
 %=====================================================================
@@ -426,7 +426,7 @@ VOUT is a few millivolts below simulation at every load. The output follows the 
 \subsection{Load-Step Response}
 The board's load-step deviations are smaller than simulated, but its output moves more slowly, peaks later, and takes tens of microseconds to recover, against a few microseconds in simulation. The simulation steps the load current in well under a microsecond. On the board, FETs switch the load-bank resistors, and their gate edge sets how fast the current changes. A slower current edge gives the loop time to respond, which would produce both a smaller and a later peak. We did not capture the current edge itself, so this explanation is unconfirmed; extra capacitance on VOUT from the board and the probes would also slow the response. The absence of ringing on both edges agrees with the large simulated phase margin.
 
-\subsection{Power-Supply Rejection}
+\subsection{Power-Supply Rejection}\label{sec:disc_psrr}
 Up to \SI{100}{kHz} the measured PSRR follows the shape of the extracted simulation and matches it at \SI{100}{Hz} and \SI{10}{kHz}. Around \SI{1}{kHz} the board rejects less than simulated, and we have not yet found why. The dip at \SI{46.4}{kHz} falls exactly where the measurement changes from the AD2 to the spectrum analyzer, so it is probably an artifact of the change of instrument. We do not trust the fall above \SI{200}{kHz}, because of the limitations of the lab equipment at those frequencies. PSRR at full load is also missing: the runs at \SI{20}{mA} failed because the buffer's drop left no room for the sine below the \SI{1.9}{V} limit.
 
 \subsection{Shutdown Current}
@@ -438,7 +438,7 @@ Shutdown matches simulation because it is set by the output capacitor dischargin
 \subsection{Enable Threshold and Hysteresis}
 The board's enable threshold is higher than simulated and has far more hysteresis. The board's EN\_OUT also shows a shelf: it leaves \SI{0}{V} near the simulated threshold, pauses partway up, and finishes switching at the higher threshold. That suggests the comparator itself switches where simulated, and that the stage after it, or whatever EN\_OUT drives, adds the offset and the hysteresis. This is an inference from the waveform. Probing the comparator's output would settle it. The simulated chatter could not be checked: it lasts less than one AD2 sample in this test. The extra hysteresis helps in practice, because it keeps a slow or noisy enable input from toggling the regulator.
 
-\subsection{Reference Against Temperature}
+\subsection{Reference Against Temperature}\label{sec:disc_temp}
 The measured VREF drifts less than simulated over the same range. Two cautions limit how much we read into this. The TMP235 measures the board beside the package, and the die may be at a different temperature, especially while the heater ramps. Also, the cold and hot runs do not overlap in temperature, so a shift in VREF between the two setups cannot be ruled out. A run that starts the hot ramp inside the cold run's range would check both.
 
 \subsection{Open Items and Conclusion}
