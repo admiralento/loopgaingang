@@ -171,7 +171,7 @@ measured = "../char_results/20261120-143925_JAFWAK_psrr"   # --meter sa: AD2 to 
 # PEX, TT: the extracted LDO in the same testbench, run on its own (report/README.md, "PEX PSRR and IQ")
 sim = "../sim_results/psrr.csv"
 sim_signal = "PSRR:/vcc:/vout"
-sim_label = "Simulation (PEX, tt)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 
 [[figure]]
@@ -188,7 +188,7 @@ measured_rails = [
 sim = "../sim_results/iq_enabled.csv"
 sim_disabled = "../sim_results/iq_disabled.csv"
 sim_signal = "-I:V0:p"
-sim_label = "Simulation (PEX, tt)"
+sim_label = "Simulation (tt)"
 measured_label = "Measured (JAFWAK)"
 
 [summary]
