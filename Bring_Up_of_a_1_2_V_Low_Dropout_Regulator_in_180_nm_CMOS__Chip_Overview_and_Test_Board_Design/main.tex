@@ -11,8 +11,11 @@
 \usepackage[hidelinks]{hyperref}
 
 % numbers and units in the surrounding text font (bold in the abstract, Times in the body)
-\sisetup{range-phrase=--, range-units=single, mode=text, reset-text-series=false, reset-text-shape=false,
-  text-ohm=\ensuremath{\Omega}}  % Times has no text-mode ohm glyph
+\sisetup{range-phrase=--, range-units=single, mode=text, reset-text-series=false, reset-text-shape=false
+}
+% Times has no ohm glyph in text mode (siunitx would print a black box), so use the math Omega
+\DeclareRobustCommand{\ohmsymbol}{\ensuremath{\Omega}}  % robust: siunitx text mode mangles a bare \ensuremath
+\DeclareSIUnit{\ohm}{\ohmsymbol}
 \graphicspath{{figures/}}
 
 % let full-width figures share a page with text, so they stay near their discussion
