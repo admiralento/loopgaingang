@@ -256,7 +256,7 @@ The package is written in Python and runs in a project environment managed by \t
 Two rules shaped the software. First, nothing saved or plotted is filled in or assumed. Each test checks that it really measured the board: VOUT near its nominal value, the trigger channel stepping by the commanded amount, the stimulus reaching VIN, the meter seeing current. If a check fails, the run still saves its raw data but is marked invalid, and a reading below an instrument's resolution is saved as a bound (for example ``$<\SI{39}{nA}$''). We added this after an early load-transient run with a floating probe produced a convincing plot. Second, every test also runs on a simulator that replaces the instruments with a behavioral model of the LDO and of the bench wiring. The test suite runs each command end to end on it, including deliberately miswired cases, so the software was tested before it touched the chip.
 
 \subsection{Comparison With Simulation}\label{sec:cmp}
-A second script draws every figure in this section and the summary table in Section~\ref{sec:discussion} from the saved runs and the Cadence simulation exports. It never touches an instrument. It refuses invalid or simulated runs, and it refuses a simulation whose load or model library does not match the run it is paired with. In the load- and line-regulation and transient figures, the simulation has its own right-hand axis at the same volts per division as the measurement, offset so that the two curves line up (by the pre-edge level for transients, and by the mean difference for the DC sweeps). This makes the shapes easy to compare. The offset is printed on each panel, nothing is scaled, and the DC difference is also listed in Table~\ref{tab:summary}. The other figures share one axis. Each number in Table~\ref{tab:summary} is computed by the same rule from the simulation and from the measurement. Every simulation uses the extracted (PEX) netlist of the taped-out layout, at the TT corner and \SI{27}{\celsius}.
+A second script draws every figure in this section and the summary table in Section~\ref{sec:discussion} from the saved runs and the Cadence simulation exports. It never touches an instrument. It refuses invalid or simulated runs, and it refuses a simulation whose load or model library does not match the run it is paired with. To make the shapes easy to compare, the load- and line-regulation and transient figures give the simulation its own right-hand axis at the same volts per division, offset so the curves line up (by the pre-edge level for transients, by the mean difference for DC sweeps). The offset is printed on each panel and nothing is scaled. Each number in Table~\ref{tab:summary} is computed by the same rule from the simulation and from the measurement. Every simulation uses the extracted (PEX) netlist of the taped-out layout, at the TT corner and \SI{27}{\celsius}.
 
 \begin{figure*}[!t]
 \centering
@@ -279,29 +279,26 @@ A second script draws every figure in this section and the summary table in Sect
 \item \textit{Input-buffer headroom.} W1 is never set above the chip's \SI{1.9}{V} input limit, and the BUF634A drops more voltage as the load rises. At \SI{20}{mA} there is too little room left for a \SI{1.85}{V} step or a PSRR sine on top of \SI{1.8}{V}, so the line step was taken at \SI{18.3}{mA} and PSRR at \SI{1}{mA}.
 \item \textit{Modified input network.} With R6 removed, the chip's input decoupling is only the \SI{100}{nF} capacitors on the J1 rails, not the bulk capacitance of the original design.
 \item \textit{Instrument floors.} The AD2 samples at about \SI{2}{MS/s} in the enable-threshold test, too slowly to see sub-microsecond chatter. Its noise floor limits PSRR to about \SI{20}{kHz}. Below about \SI{30}{kHz} the 8591E's local-oscillator feedthrough hides the output ripple, and above \SI{200}{kHz} its readings cannot be trusted. Currents below the multimeter's resolution are reported as bounds.
-\item \textit{No scope on VREF.} A scope input loads the bandgap and pulls VREF and VOUT down, so VREF is read only with the multimeter at \SI{10}{G\ohm} and only at DC. The AD2 scope's \SI{1}{M\ohm} input does stay on VOUT in every test.
-\item \textit{Board temperature.} The TMP235 reads the board next to the package, not the die, and the hot and cold runs do not overlap in temperature.
-\item \textit{Cross-check scope.} The 54621A cross-check did not produce data in the load- and line-transient runs used here (not found in one, never triggered in the other), so those results rest on the AD2 alone.
+\item \textit{No scope on VREF.} A scope input loads the bandgap and pulls VREF and VOUT down, so VREF is read only on the multimeter (\SI{10}{G\ohm}), at DC. The AD2 scope (\SI{1}{M\ohm}) stays on VOUT in every test.
+\item \textit{Board temperature.} The TMP235 reads the board beside the package, not the die, and the hot and cold runs do not overlap.
+\item \textit{Cross-check scope.} The 54621A produced no data in the transient runs used here, so those results rest on the AD2 alone.
 \end{itemize}
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.62\textwidth]{results/load_tran_own_axis.pdf}
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{results/load_tran_own_axis.pdf}
 \caption{Load transient, \SIrange{1}{20}{mA} and back, at $V_\text{IN} = \SI{1.8}{V}$: each edge (left) and a zoom on its first microseconds (right). Measured: 64 averaged AD2 captures. Simulation on the right-hand axis.}
 \label{fig:loadtran}
-\end{figure*}
-
-\begin{figure*}[!t]
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
 \centering
-\includegraphics[width=0.66\textwidth]{results/line_tran_own_axis.pdf}
+\includegraphics[width=\linewidth]{results/line_tran_own_axis.pdf}
 \caption{Line transient, VIN stepped between \SI{1.75}{V} and \SI{1.85}{V} through the BUF634A at \SI{18.3}{mA}. Measured: 16 averaged AD2 captures. Simulation on the right-hand axis.}
 \label{fig:linetran}
+\end{minipage}
 \end{figure*}
-
-\subsection{DC Regulation}\label{sec:dc}
-The load-regulation test steps the on-board load bank through its codes at \SI{1.8}{V} input and reads VOUT on the multimeter at TP4, integrating over 10 power-line cycles. Fig.~\ref{fig:loadreg} shows the result. VOUT is \SI{1.196}{V} enabled, against \SI{1.203}{V} in the extracted simulation, inside the \SIrange{1.15}{1.25}{V} specification. From \SI{1.0}{mA} to \SI{19.9}{mA} the output falls \SI{4.13}{mV}, against \SI{2.18}{mV} simulated and the \SI{15}{mV} limit. The output resistance is \SI{0.219}{\ohm} against \SI{0.115}{\ohm}.
-
-The line-regulation test sweeps VIN at a fixed load and reads VOUT the same way. Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. Over the \SI{0.2}{V} from \SIrange{1.7}{1.9}{V}, those slopes give an output change of \SI{9.38}{mV} at \SI{1}{mA} and \SI{9.84}{mV} at \SI{20}{mA}, under the \SI{15}{mV} specification in Table~\ref{tab:chip}. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
 
 \begin{figure*}[!t]
 \centering
@@ -317,10 +314,10 @@ The line-regulation test sweeps VIN at a fixed load and reads VOUT the same way.
 \label{fig:iq}
 \end{figure*}
 
-\subsection{Transients}\label{sec:tran}
-For both transients the AD2 captures VOUT and averages repeated triggered captures (64 for the load step, 16 for the line step). The load-step trigger is the load bank's own digital line. Fig.~\ref{fig:loadtran} shows the load step between \SI{1}{mA} and \SI{20}{mA} at \SI{1.8}{V}. The output drops \SI{6.92}{mV} on the step up and overshoots \SI{6.31}{mV} on the step down, against \SI{12.41}{mV} and \SI{9.87}{mV} simulated. Both are under the \SI{15}{mV} specification, and neither edge rings.
+\subsection{DC Regulation}\label{sec:dc}
+The load-regulation test steps the on-board load bank through its codes at \SI{1.8}{V} input and reads VOUT on the multimeter at TP4, integrating over 10 power-line cycles. Fig.~\ref{fig:loadreg} shows the result. VOUT is \SI{1.196}{V} enabled, against \SI{1.203}{V} in the extracted simulation, inside the \SIrange{1.15}{1.25}{V} specification. From \SI{1.0}{mA} to \SI{19.9}{mA} the output falls \SI{4.13}{mV}, against \SI{2.18}{mV} simulated and the \SI{15}{mV} limit. The output resistance is \SI{0.219}{\ohm} against \SI{0.115}{\ohm}.
 
-For the line step, W1 plays a \SI{20}{Hz} square wave through the BUF634A, which we run from \SI{+5}{V} and $-$\SI{5}{V} after the rework in Section~\ref{sec:summary}. Before each step, the script adjusts W1 until VIN measures the requested levels, since the buffer's offset changes with load. To get a fast input edge we removed R6, which takes the \SI{10}{\micro\farad} bulk capacitor off the buffer's output, and tied the buffer's bandwidth pin to V$-$ for its lower output impedance. The line step (Fig.~\ref{fig:linetran}, \SIrange{1.75}{1.85}{V} at \SI{18.3}{mA}) moves VOUT by \SI{4.69}{mV} up and \SI{4.65}{mV} down, against \SI{4.78}{mV} and \SI{4.76}{mV} simulated and the \SI{15}{mV} limit. In both, VOUT has almost no fast kick at the edge. Over the following millisecond or so it moves to its new level, set by the line-regulation slope and the \SI{0.1}{V} step, so the ``overshoot'' here is the new DC level, not a peak.
+The line-regulation test sweeps VIN at a fixed load and reads VOUT the same way. Line regulation (Fig.~\ref{fig:linereg}) is \SI{46.9}{mV/V} at \SI{1}{mA} and \SI{49.2}{mV/V} at \SI{20}{mA}, against \SI{46.8}{mV/V} and \SI{48.6}{mV/V} simulated. Over the \SI{0.2}{V} from \SIrange{1.7}{1.9}{V}, those slopes give an output change of \SI{9.38}{mV} at \SI{1}{mA} and \SI{9.84}{mV} at \SI{20}{mA}, under the \SI{15}{mV} specification in Table~\ref{tab:chip}. Dropout, defined as VIN minus VOUT where VOUT has fallen \SI{1}{\percent} below its value at \SI{1.8}{V}, is \SI{409}{mV} at \SI{1}{mA} and \SI{473}{mV} at \SI{20}{mA}, against \SI{374}{mV} and \SI{433}{mV} simulated. In both cases the knee lies below the \SI{1.7}{V} minimum input, so the regulator holds \SI{1}{\percent} accuracy over the whole specified input range.
 
 \begin{figure*}[!t]
 \centering
@@ -329,12 +326,10 @@ For the line step, W1 plays a \SI{20}{Hz} square wave through the BUF634A, which
 \label{fig:enable}
 \end{figure*}
 
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.68\textwidth]{results/en_sine.pdf}
-\caption{Enable comparator under a \SI{1}{kHz}, 0--\SI{1.8}{V} sine on EN\_AIN: (a) one input cycle; (b) EN\_OUT against EN\_AIN near the thresholds, with $V_{T+}$ and $V_{T-}$ marked for each.}
-\label{fig:ensine}
-\end{figure*}
+\subsection{Transients}\label{sec:tran}
+For both transients the AD2 captures VOUT and averages repeated triggered captures (64 for the load step, 16 for the line step). The load-step trigger is the load bank's own digital line. Fig.~\ref{fig:loadtran} shows the load step between \SI{1}{mA} and \SI{20}{mA} at \SI{1.8}{V}. The output drops \SI{6.92}{mV} on the step up and overshoots \SI{6.31}{mV} on the step down, against \SI{12.41}{mV} and \SI{9.87}{mV} simulated. Both are under the \SI{15}{mV} specification, and neither edge rings.
+
+For the line step, W1 plays a \SI{20}{Hz} square wave through the BUF634A, which we run from \SI{+5}{V} and $-$\SI{5}{V} after the rework in Section~\ref{sec:summary}. Before each step, the script adjusts W1 until VIN measures the requested levels, since the buffer's offset changes with load. To get a fast input edge we removed R6, which takes the \SI{10}{\micro\farad} bulk capacitor off the buffer's output, and tied the buffer's bandwidth pin to V$-$ for its lower output impedance. The line step (Fig.~\ref{fig:linetran}, \SIrange{1.75}{1.85}{V} at \SI{18.3}{mA}) moves VOUT by \SI{4.69}{mV} up and \SI{4.65}{mV} down, against \SI{4.78}{mV} and \SI{4.76}{mV} simulated and the \SI{15}{mV} limit. In both, VOUT has almost no fast kick at the edge. Over the following millisecond or so it moves to its new level, set by the line-regulation slope and the \SI{0.1}{V} step, so the ``overshoot'' here is the new DC level, not a peak.
 
 \subsection{Power-Supply Rejection}\label{sec:psrr}
 W1 adds a \SI{50}{mV} sine to VIN through the buffer, and a sine fit at the known frequency gives the ripple amplitude on VIN and VOUT. Up to about \SI{20}{kHz} the AD2 measures both. Above that, the output ripple is tens of microvolts, near the AD2's floor, so VOUT is read on the 8591E through the on-board output buffer (U4) and a DC block. A separate calibration run measures the gain of that path, from U4's input to the analyzer, from \SI{30}{kHz} to \SI{1}{MHz}. The PSRR run converts the analyzer's readings with it and checks the result against the AD2 at a frequency both can measure.
@@ -343,6 +338,13 @@ Fig.~\ref{fig:psrr} compares the measured PSRR at \SI{1}{mA} with the extracted-
 
 \subsection{Supply Current}\label{sec:iq}
 The supply-current test puts the multimeter in series with the input, or in place of a J1 jumper to measure one block's supply, and sweeps VIN with the LDO enabled and then disabled. The quiescent current at \SI{1.8}{V} is \SI{33.6}{\micro\ampere}, against \SI{33.2}{\micro\ampere} in the extracted simulation and the \SI{100}{\micro\ampere} limit (Fig.~\ref{fig:iq}). Because each block has its own supply pin, we could split it: \SI{12.2}{\micro\ampere} in the bandgap and \SI{18.3}{\micro\ampere} in the error amplifier. The rest goes to the pass device's supply and to the AD2 scope input on VOUT, which the simulation also includes as a \SI{1.2}{\micro\ampere} load. Disabled, the chip draws \SI{1.91}{\micro\ampere} against \SI{0.22}{\micro\ampere} simulated. The bandgap and error-amplifier rails both read below the multimeter's floor ($<\SI{0.04}{\micro\ampere}$ and $<\SI{0.09}{\micro\ampere}$).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.68\textwidth]{results/en_sine.pdf}
+\caption{Enable comparator under a \SI{1}{kHz}, 0--\SI{1.8}{V} sine on EN\_AIN: (a) one input cycle; (b) EN\_OUT against EN\_AIN near the thresholds, with $V_{T+}$ and $V_{T-}$ marked for each.}
+\label{fig:ensine}
+\end{figure*}
 
 \begin{figure*}[!t]
 \centering
