@@ -25,6 +25,19 @@
 
 \graphicspath{{figures/}}
 
+% Floats: let several figures share a page, and start float-only pages at the top
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{18pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
 % --- Colors and units -------------------------------------------------------------------------
 \definecolor{cardinal}{HTML}{8C1515}   % Stanford Cardinal, as the report figures (measured)
 \definecolor{band}{HTML}{F4F4F4}
@@ -71,7 +84,7 @@
 \renewcommand{\arraystretch}{1.15}
 
 % Electrical-characteristics table: a group heading across every column
-\newcommand{\grouprow}[1]{\rowcolor{band}\multicolumn{4}{@{}l}{\bfseries #1}\\}
+\newcommand{\grouprow}[1]{\rowcolor{band}\multicolumn{4}{@{}l}{\bfseries #1}\\*}
 
 % Include a figure from the report, or a visible placeholder if it hasn't been generated yet
 \newcommand{\reportfig}[2][0.9\textwidth]{%
@@ -123,7 +136,7 @@
 
 \section{Applications}
 \begin{itemize}
-  \item Low-noise \SI{1.2}{V} rail for low-power analog and mixed-signal blocks
+  \item \SI{1.2}{V} rail for low-power analog and mixed-signal blocks
   \item Post-regulation of a \SI{1.8}{V} system rail
   \item Battery-powered and always-on sensor nodes
   \item Teaching and bring-up vehicle for LDO characterization
@@ -150,16 +163,11 @@ input (VREF\_IN) are separate pins, so an external reference can replace the ban
 The device is fabricated in TSMC 180-nm CMOS (MUSE Semiconductor MPW) on a
 \SI{740}{\micro\metre}~$\times$~\SI{740}{\micro\metre} die. All measured data in this datasheet are
 from one device on the JAFWAK test board at room temperature, unless noted.
-
-\vspace{1ex}
-\centering
-\reportfig[\linewidth]{psrr}\\[-0.5ex]
-{\small PSRR at \I{OUT} = \SI{1}{mA}}
 \end{minipage}
 
 \vspace{1.5ex}
 \begin{center}
-\begin{circuitikz}[scale=0.92, transform shape, font=\footnotesize]
+\begin{circuitikz}[scale=0.8, transform shape, font=\footnotesize]
   % chip body
   \draw[thick, fill=band] (0,0) rectangle (4.6,6.2);
   \node[font=\bfseries\small] at (2.3,6.6) {\partno};
@@ -185,13 +193,13 @@ from one device on the JAFWAK test board at room temperature, unless noted.
   \node[anchor=south] at (2.3,0.1) {VSS};
   \node[right, font=\tiny] at (2.35,-0.25) {4--7,17,18,23,28,30};
   % right: output
-  \draw (4.6,5.6) -- (9.6,5.6) node[right] {\V{OUT} = 1.2 V};
+  \draw (4.6,5.6) -- (10.0,5.6) node[right] {\V{OUT} = 1.2 V};
   \node[anchor=east] at (4.5,5.6) {VOUT};
   \node[above, font=\tiny] at (5.0,5.6) {21,22};
   \draw (7.0,5.6) to[C, l={\C{OUT}, 10 \textmu F}] (7.0,4.2) node[ground]{};
   \fill (7.0,5.6) circle (1.6pt);
-  \draw (8.9,5.6) to[R, l={Load, 1 to 20 mA}] (8.9,4.2) node[ground]{};
-  \fill (8.9,5.6) circle (1.6pt);
+  \draw (9.3,5.6) to[R, l={Load, 1 to 20 mA}] (9.3,4.2) node[ground]{};
+  \fill (9.3,5.6) circle (1.6pt);
   % right: reference, VREF_OUT joined to VREF_IN, filtered
   \node[anchor=east] at (4.5,3.9) {VREF\_OUT};
   \node[anchor=east] at (4.5,3.3) {VREF\_IN};
@@ -313,7 +321,7 @@ Supply voltage, VDD, BGR\_VDD, OTA\_VDD, EN\_VDD, VMIRROR (bench limit\textsuper
 Voltage on EN\_AIN, EN\_IN, \nENIN, VREF\_IN & 0 & \V{IN} & V \\
 Output current (bench limit\textsuperscript{1}) & --- & 21 & mA \\
 \bottomrule
-\multicolumn{4}{@{}l}{\footnotesize \textsuperscript{1}The \texttt{ldo-bench} safety limits for this board (\texttt{dut.vin\_max}, \texttt{dut.i\_max}), not a characterized rating.}
+\multicolumn{4}{@{}l}{\footnotesize \textsuperscript{1}The safety limits set on the test bench for this board, not a characterized rating.}
 \end{tabularx}
 \end{center}
 
@@ -345,12 +353,13 @@ dissipates about \SI{14}{mW}, so self-heating is small.
 \subsection{Electrical Characteristics}
 %=================================================================================================
 \V{IN} = \SI{1.8}{V}, \C{OUT} = \SI{10}{\micro\farad}, \C{REF} = \SI{1}{nF}, room temperature, unless
-noted. Measured on one device on the JAFWAK board; each value is worked out by the rule in
-\texttt{report/README.md}.
+noted. Measured on one device on the JAFWAK test board.
 
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{3.4in} c c@{}}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{0pt}
+\begin{longtable}{@{\extracolsep{\fill}}>{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{3.4in} c c@{}}
 \toprule
 \textbf{Parameter} & \textbf{Test conditions} & \textbf{Measured} & \textbf{Unit} \\
 \midrule
@@ -384,8 +393,8 @@ Shutdown current \I{SHDN} & Disabled, total input & 1.91 & \si{\micro\ampere} \\
 \grouprow{Transient response}
 Load transient & \I{OUT} = \SIrange{1}{20}{mA} step: drop & $-$6.92 & mV \\
  & \I{OUT} = \SIrange{20}{1}{mA} step: overshoot & 6.31 & mV \\
-Line transient & \V{IN} = \SIrange{1.75}{1.85}{V} step, \I{OUT} = \SI{18.3}{mA}: overshoot & 4.69 & mV \\
- & \V{IN} = \SIrange{1.85}{1.75}{V} step, \I{OUT} = \SI{18.3}{mA}: drop & $-$4.65 & mV \\
+Line transient & \V{IN} = \SIrange{1.75}{1.85}{V} step, \I{OUT} = \SI{18.3}{mA}: \V{OUT} change\textsuperscript{g} & 4.69 & mV \\
+ & \V{IN} = \SIrange{1.85}{1.75}{V} step, \I{OUT} = \SI{18.3}{mA}: \V{OUT} change\textsuperscript{g} & $-$4.65 & mV \\
 \grouprow{Power-supply rejection}
 PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 26.8 & dB \\
  & $f$ = \SI{1}{kHz} & 35.4 & dB \\
@@ -395,7 +404,7 @@ PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 26.8 & dB 
 \grouprow{Enable and start-up}
 Start-up delay & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 0.28 & ms \\
 Start-up time & EN to \SI{99}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 2.25 & ms \\
-Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 5.30 & ms \\
+Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} (\C{OUT} discharged by the load) & 5.30 & ms \\
 Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{e} & 29.2 & mA \\
 EN\_AIN threshold, rising \V{T+} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 844.3 & mV \\
 EN\_AIN threshold, falling \V{T$-$} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 832.4 & mV \\
@@ -404,7 +413,7 @@ EN\_OUT chatter & Extra EN\_OUT edges per switch & 0.0\textsuperscript{f} & --- 
 \grouprow{Reference and temperature (\SIrange{13}{60}{\celsius}, board temperature)}
 \V{REF} span & Measured at VREF\_OUT (\SI{10}{G\ohm} DMM) & 1.62 & mV \\
 \V{REF} drift & Box method & 29 & ppm/\si{\celsius} \\
-\V{OUT} span & \I{OUT} $\approx$ \SI{1.2}{\micro\ampere} (AD2 on VOUT) & 1.42 & mV \\
+\V{OUT} span & \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} (oscilloscope on VOUT) & 1.42 & mV \\
 \V{OUT} drift & Box method & 25 & ppm/\si{\celsius} \\
 \end{longtable}
 \normalsize
@@ -413,11 +422,13 @@ EN\_OUT chatter & Extra EN\_OUT edges per switch & 0.0\textsuperscript{f} & --- 
 \textsuperscript{a}\V{IN} $-$ \V{OUT} at the first \V{IN}, going down from \SI{1.8}{V}, where \V{OUT} is
 \SI{1}{\percent} below its value at \SI{1.8}{V}.
 \textsuperscript{b}Slope of the least-squares fit over \SIrange{1.7}{1.9}{V} $\times$ \SI{0.2}{V}.
-\textsuperscript{c}The AD2 scope's \SI{1}{M\ohm} input on VOUT.
+\textsuperscript{c}The \SI{1}{M\ohm} input of the oscilloscope on VOUT.
 \textsuperscript{d}Not trusted: above \SI{200}{kHz} the spectrum-analyzer path is outside its valid range.
-\textsuperscript{e}Includes the \SI{4.6}{mA} load. Measured with the 54621A across the \SI{0.1}{\ohm}
-input sense resistor, an 8-bit reading (\SI{6.25}{mA} per count; \SI{25}{mA} is the smallest change it resolves).
-\textsuperscript{f}None seen at the AD2's \SI{2}{MS/s}.
+\textsuperscript{e}Includes the \SI{4.6}{mA} load. Measured with an 8-bit oscilloscope across the \SI{0.1}{\ohm}
+input sense resistor (about \SI{6.25}{mA} per count); a change in the steady level of less than four counts
+(\SI{25}{mA}) is reported only as a bound, but a peak above that is resolved.
+\textsuperscript{f}None seen at \SI{2}{MS/s} sampling.
+\textsuperscript{g}A settling to the new DC level (about \SI{1}{ms}), with no overshoot: the line regulation over the step.
 \par}
 
 %=================================================================================================
@@ -428,15 +439,15 @@ temperature, unless noted.
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{load_reg}
+\reportfig[0.68\textwidth]{load_reg}
 \caption{Load regulation. \V{OUT} measured on the multimeter at the output pin, before the sense resistor.}
 \label{fig:loadreg}
 \end{figure}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{line_reg_1mA}\\[1ex]
-\reportfig{line_reg_20mA}
+\reportfig[0.78\textwidth]{line_reg_1mA}\\[1ex]
+\reportfig[0.78\textwidth]{line_reg_20mA}
 \caption{Line regulation and dropout at \I{OUT} = \SI{1}{mA} (top) and \SI{20}{mA} (bottom): the full
 sweep (a) and the \SIrange{1.7}{1.9}{V} operating range (b).}
 \label{fig:linereg}
@@ -444,7 +455,7 @@ sweep (a) and the \SIrange{1.7}{1.9}{V} operating range (b).}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig[0.82\textwidth]{load_tran}
+\reportfig[0.72\textwidth]{load_tran}
 \caption{Load transient, \SIrange{1}{20}{mA} and back, with zooms on the first microseconds.
 Measured: 64 averaged captures.}
 \label{fig:loadtran}
@@ -452,7 +463,7 @@ Measured: 64 averaged captures.}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig[0.82\textwidth]{line_tran}
+\reportfig[0.72\textwidth]{line_tran}
 \caption{Line transient, \V{IN} stepped between \SI{1.75}{V} and \SI{1.85}{V} at \I{OUT} = \SI{18.3}{mA}.
 Measured: 16 averaged captures.}
 \label{fig:linetran}
@@ -460,15 +471,15 @@ Measured: 16 averaged captures.}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{psrr}
-\caption{Power-supply rejection, \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple. Hollow points are lower
-bounds (output ripple at the meter's floor); points above \SI{200}{kHz} are not trusted.}
+\reportfig[0.68\textwidth]{psrr}
+\caption{Power-supply rejection, \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple. Points above
+\SI{200}{kHz} are not trusted: the spectrum-analyzer path is outside its valid range there.}
 \label{fig:psrr}
 \end{figure}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{iq}
+\reportfig[0.85\textwidth]{iq}
 \caption{Supply current against \V{IN}, (a) enabled and (b) disabled: total input current and the
 BGR\_VDD and OTA\_VDD pins. Hollow points are upper bounds (below the meter's floor).}
 \label{fig:iq}
@@ -500,16 +511,16 @@ averaged captures.}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{temp}
+\reportfig[0.68\textwidth]{temp}
 \caption{Bandgap reference \V{REF} against temperature, \SIrange{13}{60}{\celsius}. \V{REF} on the multimeter at VREF\_OUT; temperature from the TMP235 beside the package.}
 \label{fig:tempvref}
 \end{figure}
 
 \begin{figure}[!htbp]
 \centering
-\reportfig{temp_vout}
+\reportfig[0.68\textwidth]{temp_vout}
 \caption{Output voltage \V{OUT} against temperature, from the same runs as Fig.~\ref{fig:tempvref}.
-\V{OUT} on the AD2 (lower resolution than the multimeter used for \V{REF}).}
+\V{OUT} on the oscilloscope (lower resolution than the multimeter used for \V{REF}).}
 \label{fig:tempvout}
 \end{figure}
 
@@ -536,7 +547,7 @@ current-limit clamp acts on the pass-device gate.}
 EN\_AIN is an analog input to an inverter-based enable chain. Its thresholds are \SI{844.3}{mV} rising
 and \SI{832.4}{mV} falling (measured), so a slow or noisy enable signal does not toggle the regulator.
 The chain's complementary outputs, EN\_OUT and \nENOUT, are pins. The regulator itself is controlled
-by EN\_IN and \nENIN: connect them to EN\_OUT and \nENOUT to use the chain, or drive them from an
+by EN\_IN and \nENIN: connect them to EN\_OUT and \nENOUT{} to use the chain, or drive them from an
 external \SI{1.8}{V} logic source to bypass it. When disabled, the bandgap, the error amplifier, and
 the pass device are off, and the device draws \SI{1.91}{\micro\ampere}.
 
@@ -586,10 +597,11 @@ Fig.~\ref{fig:typapp} shows the standard connection. Choose the components as fo
 \section{Package Information}
 %=================================================================================================
 \begin{minipage}[c]{0.58\textwidth}
+\raggedright
 \begin{itemize}
   \item Package: 32-pin QFN, \SI{7}{mm}~$\times$~\SI{7}{mm} body, \SI{0.65}{mm} pin pitch.
-  \item Exposed pad: \SI{5.4}{mm}~$\times$~\SI{5.4}{mm} (board footprint
-        \texttt{QFN-32-1EP\_7x7mm\_P0.65mm\_EP5.4x5.4mm\_ThermalVias}).
+  \item Exposed pad: \SI{5.4}{mm}~$\times$~\SI{5.4}{mm}. Board footprint:\\
+        {\footnotesize\texttt{QFN-32-1EP\_7x7mm\_P0.65mm\_EP5.4x5.4mm\_ThermalVias}}
   \item Die: \SI{740}{\micro\metre}~$\times$~\SI{740}{\micro\metre}, TSMC 180-nm CMOS, MUSE
         Semiconductor multi-project wafer.
   \item Several pads are bonded for each supply and for ground, to lower the resistance and the

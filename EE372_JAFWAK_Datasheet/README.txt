@@ -3,7 +3,8 @@ JAFWAK372SU datasheet (EE 372B final deliverable), draft Rev 0.1
 Compile on Overleaf: zip this folder (or drag it in), New Project > Upload Project.
 Main file: main.tex. Compiler: pdfLaTeX. Only packages in TeX Live / Overleaf are used
 (helvet, geometry, siunitx, circuitikz, longtable, tabularx, titlesec, fancyhdr, lastpage, caption).
-It has not been compiled locally (no TeX on the development laptop): check the first Overleaf build.
+Also builds locally with `latexmk -pdf main.tex` (checked with TeX Live 2025, December 2026): no
+errors, 12 pages. Build into another folder (`-output-directory=...`) to keep this one clean.
 
 Contents
   main.tex             the datasheet
