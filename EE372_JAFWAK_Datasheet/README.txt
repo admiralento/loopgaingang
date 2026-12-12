@@ -15,8 +15,9 @@ Contents
   die_image.jpeg       (Bring_Up_of_a_1_2_V_..._Design/figures/), from the EE 372 Milestone 3 report
 
 Where the numbers come from
-  - The datasheet quotes measurements only: no simulation and no design targets.
-  - Measured column of the Electrical Characteristics table: the Measured column of
+  - The datasheet quotes measurements, except the Electrical Characteristics table's Sim. column
+    (post-layout PEX, tt), which the assignment asks for. No design targets.
+  - Sim. and Measured columns of that table: the "Simulation (tt)" and Measured columns of
     ../report/figures/summary.csv (written by `uv run poe report-figures`). Re-copy after
     regenerating. Don't work a number out by hand: add a row to the summary instead.
   - Pin numbers: the chip symbol in LDO_Stable_JAFWAK/ldo_harness.kicad_sch and the die pad map.

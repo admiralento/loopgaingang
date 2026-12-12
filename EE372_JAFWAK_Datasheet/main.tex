@@ -1,6 +1,6 @@
 % JAFWAK372SU datasheet (EE 372B final deliverable). Compile with pdfLaTeX (Overleaf default).
-% Every number is a measurement, from the Measured column of ../report/figures/summary.csv (copied by
-% hand, see README.txt). The datasheet does not quote simulation or design targets. Unconfirmed items are marked with \tbc and listed in
+% The Sim. and Measured columns are copied by hand from ../report/figures/summary.csv (see README.txt);
+% everything else in the datasheet (features, figures, text) quotes measurements only. Unconfirmed items are marked with \tbc and listed in
 % the "Not Yet Characterized" section at the end.
 \documentclass[10pt,letterpaper]{article}
 
@@ -84,7 +84,7 @@
 \renewcommand{\arraystretch}{1.15}
 
 % Electrical-characteristics table: a group heading across every column
-\newcommand{\grouprow}[1]{\rowcolor{band}\multicolumn{4}{@{}l}{\bfseries #1}\\*}
+\newcommand{\grouprow}[1]{\rowcolor{band}\multicolumn{5}{@{}l}{\bfseries #1}\\*}
 
 % Include a figure from the report, or a visible placeholder if it hasn't been generated yet
 \newcommand{\reportfig}[2][0.9\textwidth]{%
@@ -353,72 +353,74 @@ dissipates about \SI{14}{mW}, so self-heating is small.
 \subsection{Electrical Characteristics}
 %=================================================================================================
 \V{IN} = \SI{1.8}{V}, \C{OUT} = \SI{10}{\micro\farad}, \C{REF} = \SI{1}{nF}, room temperature, unless
-noted. Measured on one device on the JAFWAK test board.
+noted. Measured on one device on the JAFWAK test board. The simulated column is the extracted (PEX)
+layout at the typical corner, under the same conditions; --- where no simulated value exists.
 
 \small
 \setlength{\tabcolsep}{4pt}
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
-\begin{longtable}{@{\extracolsep{\fill}}>{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{3.4in} c c@{}}
+\begin{longtable}{@{\extracolsep{\fill}}>{\raggedright\arraybackslash}p{2.0in} >{\raggedright\arraybackslash}p{3.0in} c c c@{}}
 \toprule
-\textbf{Parameter} & \textbf{Test conditions} & \textbf{Measured} & \textbf{Unit} \\
+\textbf{Parameter} & \textbf{Test conditions} & \textbf{Sim.\textsuperscript{\,s}} & \textbf{Measured} & \textbf{Unit} \\
 \midrule
 \endfirsthead
 \toprule
-\textbf{Parameter} & \textbf{Test conditions} & \textbf{Measured} & \textbf{Unit} \\
+\textbf{Parameter} & \textbf{Test conditions} & \textbf{Sim.\textsuperscript{\,s}} & \textbf{Measured} & \textbf{Unit} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
 \grouprow{Input and output}
-Input voltage range & Regulating within \SI{1}{\percent} & 1.7--1.9 & V \\
-Output voltage \V{OUT} & \I{OUT} = \SI{4.6}{mA}, enabled & 1.196 & V \\
-Output current range & & 1.0--19.9 & mA \\
-Dropout voltage\textsuperscript{a} & \I{OUT} = \SI{1}{mA} & 409 & mV \\
- & \I{OUT} = \SI{20}{mA} & 473 & mV \\
+Input voltage range & Regulating within \SI{1}{\percent} & --- & 1.7--1.9 & V \\
+Output voltage \V{OUT} & \I{OUT} = \SI{4.6}{mA}, enabled & 1.203 & 1.196 & V \\
+Output current range & & --- & 1.0--19.9 & mA \\
+Dropout voltage\textsuperscript{a} & \I{OUT} = \SI{1}{mA} & 374 & 409 & mV \\
+ & \I{OUT} = \SI{20}{mA} & 433 & 473 & mV \\
 \grouprow{DC regulation}
-Line regulation\textsuperscript{b} & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{1}{mA} & 9.38 & mV \\
- & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{20}{mA} & 9.84 & mV \\
-Line-regulation slope & \I{OUT} = \SI{1}{mA}, fit over \SIrange{1.7}{1.9}{V} & 46.9 & mV/V \\
- & \I{OUT} = \SI{20}{mA}, fit over \SIrange{1.7}{1.9}{V} & 49.2 & mV/V \\
-Load regulation & \I{OUT} = \SIrange{1.0}{19.9}{mA}, \V{OUT} change & $-$4.13 & mV \\
-Output resistance & \I{OUT} = \SIrange{1.0}{19.9}{mA} & 0.219 & \si{\ohm} \\
+Line regulation\textsuperscript{b} & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{1}{mA} & --- & 9.38 & mV \\
+ & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{20}{mA} & --- & 9.84 & mV \\
+Line-regulation slope & \I{OUT} = \SI{1}{mA}, fit over \SIrange{1.7}{1.9}{V} & 46.8 & 46.9 & mV/V \\
+ & \I{OUT} = \SI{20}{mA}, fit over \SIrange{1.7}{1.9}{V} & 48.6 & 49.2 & mV/V \\
+Load regulation & \I{OUT} = \SIrange{1.0}{19.9}{mA}, \V{OUT} change & $-$2.18 & $-$4.13 & mV \\
+Output resistance & \I{OUT} = \SIrange{1.0}{19.9}{mA} & 0.115 & 0.219 & \si{\ohm} \\
 \grouprow{Supply current}
-Quiescent current \I{Q} & Enabled, total input, \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} & 33.6 & \si{\micro\ampere} \\
- & BGR\_VDD only & 12.2 & \si{\micro\ampere} \\
- & OTA\_VDD only & 18.3 & \si{\micro\ampere} \\
-Shutdown current \I{SHDN} & Disabled, total input & 1.91 & \si{\micro\ampere} \\
- & BGR\_VDD only & $<$0.04 & \si{\micro\ampere} \\
- & OTA\_VDD only & $<$0.09 & \si{\micro\ampere} \\
+Quiescent current \I{Q} & Enabled, total input, \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} & 33.2 & 33.6 & \si{\micro\ampere} \\
+ & BGR\_VDD only & --- & 12.2 & \si{\micro\ampere} \\
+ & OTA\_VDD only & --- & 18.3 & \si{\micro\ampere} \\
+Shutdown current \I{SHDN} & Disabled, total input & 0.22 & 1.91 & \si{\micro\ampere} \\
+ & BGR\_VDD only & --- & $<$0.04 & \si{\micro\ampere} \\
+ & OTA\_VDD only & --- & $<$0.09 & \si{\micro\ampere} \\
 \grouprow{Transient response}
-Load transient & \I{OUT} = \SIrange{1}{20}{mA} step: drop & $-$6.92 & mV \\
- & \I{OUT} = \SIrange{20}{1}{mA} step: overshoot & 6.31 & mV \\
-Line transient & \V{IN} = \SIrange{1.75}{1.85}{V} step, \I{OUT} = \SI{18.3}{mA}: \V{OUT} change\textsuperscript{g} & 4.69 & mV \\
- & \V{IN} = \SIrange{1.85}{1.75}{V} step, \I{OUT} = \SI{18.3}{mA}: \V{OUT} change\textsuperscript{g} & $-$4.65 & mV \\
+Load transient & \I{OUT} = \SIrange{1}{20}{mA} step: drop & $-$12.41 & $-$6.92 & mV \\
+ & \I{OUT} = \SIrange{20}{1}{mA} step: overshoot & 9.87 & 6.31 & mV \\
+Line transient & \V{IN} = \SIrange{1.75}{1.85}{V} step, \I{OUT} = \SI{18.3}{mA}: overshoot & 4.78 & 4.69 & mV \\
+ & \V{IN} = \SIrange{1.85}{1.75}{V} step, \I{OUT} = \SI{18.3}{mA}: drop & $-$4.76 & $-$4.65 & mV \\
 \grouprow{Power-supply rejection}
-PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 26.8 & dB \\
- & $f$ = \SI{1}{kHz} & 35.4 & dB \\
- & $f$ = \SI{10}{kHz} & 53.9 & dB \\
- & $f$ = \SI{100}{kHz} & 59.0 & dB \\
- & $f$ = \SI{1}{MHz} & 3.8\textsuperscript{d} & dB \\
+PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 27.7 & 26.8 & dB \\
+ & $f$ = \SI{1}{kHz} & 41.0 & 35.4 & dB \\
+ & $f$ = \SI{10}{kHz} & 54.4 & 53.9 & dB \\
+ & $f$ = \SI{100}{kHz} & 51.2 & 59.0 & dB \\
+ & $f$ = \SI{1}{MHz} & 49.6 & 3.8\textsuperscript{d} & dB \\
 \grouprow{Enable and start-up}
-Start-up delay & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 0.28 & ms \\
-Start-up time & EN to \SI{99}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 2.25 & ms \\
-Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} (\C{OUT} discharged by the load) & 5.30 & ms \\
-Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{e} & 29.2 & mA \\
-EN\_AIN threshold, rising \V{T+} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 844.3 & mV \\
-EN\_AIN threshold, falling \V{T$-$} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 832.4 & mV \\
-EN\_AIN hysteresis & \V{T+} $-$ \V{T$-$} & 11.9 & mV \\
-EN\_OUT chatter & Extra EN\_OUT edges per switch & 0.0\textsuperscript{f} & --- \\
+Start-up delay & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 2.32 & 0.28 & ms \\
+Start-up time & EN to \SI{99}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 6.00 & 2.25 & ms \\
+Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA}, load discharges \C{OUT} & 4.99 & 5.30 & ms \\
+Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{e} & --- & 29.2 & mA \\
+EN\_AIN threshold, rising \V{T+} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 794.6 & 844.3 & mV \\
+EN\_AIN threshold, falling \V{T$-$} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 794.1 & 832.4 & mV \\
+EN\_AIN hysteresis & \V{T+} $-$ \V{T$-$} & 0.6 & 11.9 & mV \\
+EN\_OUT chatter & Extra EN\_OUT edges per switch & 14.0 & 0.0\textsuperscript{f} & --- \\
 \grouprow{Reference and temperature (\SIrange{13}{60}{\celsius}, board temperature)}
-\V{REF} span & Measured at VREF\_OUT (\SI{10}{G\ohm} DMM) & 1.62 & mV \\
-\V{REF} drift & Box method & 29 & ppm/\si{\celsius} \\
-\V{OUT} span & \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} (oscilloscope on VOUT) & 1.42 & mV \\
-\V{OUT} drift & Box method & 25 & ppm/\si{\celsius} \\
+\V{REF} span & Measured at VREF\_OUT (\SI{10}{G\ohm} DMM) & 3.67 & 1.62 & mV \\
+\V{REF} drift & Box method & 65 & 29 & ppm/\si{\celsius} \\
+\V{OUT} span & \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} (oscilloscope on VOUT) & --- & 1.42 & mV \\
+\V{OUT} drift & Box method & --- & 25 & ppm/\si{\celsius} \\
 \end{longtable}
 \normalsize
 
 {\footnotesize
+\textsuperscript{s}Post-layout (PEX) simulation, typical corner (tt).
 \textsuperscript{a}\V{IN} $-$ \V{OUT} at the first \V{IN}, going down from \SI{1.8}{V}, where \V{OUT} is
 \SI{1}{\percent} below its value at \SI{1.8}{V}.
 \textsuperscript{b}Slope of the least-squares fit over \SIrange{1.7}{1.9}{V} $\times$ \SI{0.2}{V}.
@@ -428,7 +430,6 @@ EN\_OUT chatter & Extra EN\_OUT edges per switch & 0.0\textsuperscript{f} & --- 
 input sense resistor (about \SI{6.25}{mA} per count); a change in the steady level of less than four counts
 (\SI{25}{mA}) is reported only as a bound, but a peak above that is resolved.
 \textsuperscript{f}None seen at \SI{2}{MS/s} sampling.
-\textsuperscript{g}A settling to the new DC level (about \SI{1}{ms}), with no overshoot: the line regulation over the step.
 \par}
 
 %=================================================================================================
