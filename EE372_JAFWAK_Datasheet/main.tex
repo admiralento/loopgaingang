@@ -1,0 +1,636 @@
+% JAFWAK372SU datasheet (EE 372B final deliverable). Compile with pdfLaTeX (Overleaf default).
+% Every number is a measurement, from the Measured column of ../report/figures/summary.csv (copied by
+% hand, see README.txt). The datasheet does not quote simulation or design targets. Unconfirmed items are marked with \tbc and listed in
+% the "Not Yet Characterized" section at the end.
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{textcomp}
+\usepackage[scaled=0.92]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[letterpaper,left=0.6in,right=0.6in,top=0.85in,bottom=0.75in,headsep=0.25in,headheight=20pt]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{array,booktabs,tabularx,longtable,multirow}
+\usepackage{enumitem}
+\usepackage{siunitx}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{circuitikz}
+\usepackage[font=small,labelfont={bf,color=cardinal}]{caption}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+% --- Colors and units -------------------------------------------------------------------------
+\definecolor{cardinal}{HTML}{8C1515}   % Stanford Cardinal, as the report figures (measured)
+\definecolor{band}{HTML}{F4F4F4}
+\definecolor{todo}{HTML}{B1040E}
+
+\sisetup{range-phrase=\,to\,, range-units=single, mode=text, reset-text-series=false,
+  reset-text-shape=false, reset-text-family=false}
+% Helvetica has no text-mode ohm glyph (siunitx would print a box): take Omega from the math font
+\DeclareRobustCommand{\ohmsymbol}{\ensuremath{\Omega}}
+\DeclareSIUnit{\ohm}{\ohmsymbol}
+
+% --- Notation ---------------------------------------------------------------------------------
+\newcommand{\partno}{JAFWAK372SU}
+\newcommand{\V}[1]{V\textsubscript{#1}}
+\newcommand{\I}[1]{I\textsubscript{#1}}
+\newcommand{\C}[1]{C\textsubscript{#1}}
+\newcommand{\pin}[1]{\texttt{#1}}
+\newcommand{\nENOUT}{$\overline{\mbox{EN\_OUT}}$}
+\newcommand{\nENIN}{$\overline{\mbox{EN\_IN}}$}
+% A value that is not in the summary table yet (regenerate the report figures) or not measured
+\newcommand{\pend}{\textcolor{todo}{\textit{pending}}}
+\newcommand{\tbc}{\textsuperscript{\textcolor{todo}{TBC}}}
+\newcommand{\nm}{\textit{n/m}}   % not measured
+
+% --- Page style -------------------------------------------------------------------------------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\bfseries\color{cardinal}\partno}
+\fancyhead[R]{\small 1.2-V, 20-mA Low-Dropout Regulator \quad|\quad Rev.~0.1 (draft), December 2026}
+\fancyfoot[L]{\footnotesize EE~372B: Custom Silicon Bring-Up, Stanford University}
+\fancyfoot[R]{\footnotesize Page \thepage\ of \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.6pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{cardinal}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0.3pt}
+
+\titleformat{\section}{\large\bfseries\color{cardinal}}{\thesection}{0.6em}{}[\vspace{-0.6ex}{\color{cardinal}\titlerule[0.8pt]}]
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.6ex plus 0.5ex}{1.0ex}
+\titlespacing*{\subsection}{0pt}{1.2ex plus 0.4ex}{0.6ex}
+
+\setlist[itemize]{leftmargin=1.2em, itemsep=1pt, topsep=2pt, parsep=0pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6ex}
+\renewcommand{\arraystretch}{1.15}
+
+% Electrical-characteristics table: a group heading across every column
+\newcommand{\grouprow}[1]{\rowcolor{band}\multicolumn{4}{@{}l}{\bfseries #1}\\}
+
+% Include a figure from the report, or a visible placeholder if it hasn't been generated yet
+\newcommand{\reportfig}[2][0.9\textwidth]{%
+  \IfFileExists{figures/#2.pdf}{\includegraphics[width=#1]{#2.pdf}}{%
+    \fbox{\parbox[c][1.6in][c]{#1}{\centering\textcolor{todo}{\bfseries #2.pdf not generated yet}\\[0.5ex]
+      \small see README.txt}}}}
+
+\begin{document}
+
+%=================================================================================================
+% Front page
+%=================================================================================================
+\thispagestyle{fancy}
+\begin{minipage}[t]{0.36\textwidth}
+  \vspace{0pt}
+  {\fontsize{26}{28}\selectfont\bfseries\color{cardinal}\partno}\\[0.6ex]
+  {\small Engineering sample, TSMC 180-nm CMOS}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.62\textwidth}
+  \vspace{2pt}
+  {\Large\bfseries 1.2-V, 20-mA, 34-\si{\micro\ampere} I\textsubscript{Q} Low-Dropout Regulator
+  with Analog Enable, Inrush Clamp, and Per-Block Supply Pins}\\[0.8ex]
+  {\small Alek Farmer, Joseph Khamisy, and Ammon Wolfert}
+\end{minipage}
+
+\vspace{1ex}
+{\color{cardinal}\rule{\textwidth}{1.2pt}}
+
+\begin{minipage}[t]{0.485\textwidth}
+\section{Features}
+\begin{itemize}
+  \item Input voltage range: \SIrange{1.7}{1.9}{V} (\SI{1.8}{V} nominal)
+  \item Fixed output: \SI{1.196}{V}
+  \item Output current: \SIrange{1}{20}{mA}
+  \item Quiescent current: \SI{33.6}{\micro\ampere} at \V{IN} = \SI{1.8}{V}
+  \item Shutdown current: \SI{1.91}{\micro\ampere}
+  \item PSRR: \SI{53.9}{dB} at \SI{10}{kHz}, \SI{1}{mA}
+  \item Load transient: \SI{6.9}{mV} drop on a \SIrange{1}{20}{mA} step, \C{OUT} = \SI{10}{\micro\farad}
+  \item Line regulation: \SI{9.4}{mV} over \SIrange{1.7}{1.9}{V}
+  \item Start-up time: \SI{2.25}{ms} (EN to \SI{99}{\percent} \V{OUT})
+  \item Integrated bandgap reference: \SI{29}{ppm/\celsius}; output drift \SI{25}{ppm/\celsius}
+        (\SIrange{13}{60}{\celsius})
+  \item Analog enable input: \SI{844}{mV} / \SI{832}{mV} thresholds, \SI{11.9}{mV} hysteresis
+  \item Inrush current clamp: \SI{29.2}{mA} peak input current at start-up
+  \item Separate supply pins for the bandgap, error amplifier, enable chain, and pass device;
+        external-reference input
+  \item 32-pin, \SI{7}{mm}~$\times$~\SI{7}{mm} QFN package
+\end{itemize}
+
+\section{Applications}
+\begin{itemize}
+  \item Low-noise \SI{1.2}{V} rail for low-power analog and mixed-signal blocks
+  \item Post-regulation of a \SI{1.8}{V} system rail
+  \item Battery-powered and always-on sensor nodes
+  \item Teaching and bring-up vehicle for LDO characterization
+\end{itemize}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\textwidth}
+\section{Description}
+The \partno{} is a low-dropout linear regulator that converts a \SI{1.8}{V} input into a fixed
+\SI{1.2}{V} output for loads from \SIrange{1}{20}{mA}. An on-chip bandgap reference (BGR) sets the
+output directly: the error amplifier (a three-current-mirror OTA) drives a PMOS pass device in
+unity-gain feedback, so no resistive divider is needed. The loop is stabilized by a
+\SI{10}{\micro\farad} output capacitor.
+
+An analog enable input (EN\_AIN) drives an inverter-based enable chain whose complementary outputs
+(EN\_OUT, \nENOUT) are brought out to pins, as are the regulator's enable inputs (EN\_IN, \nENIN).
+The enable chain can therefore be used as designed, bypassed, or driven from an external logic
+source. A current-limit clamp on the pass-device gate limits the inrush current while the output
+capacitor charges.
+
+Each block has its own supply pin (BGR\_VDD, OTA\_VDD, EN\_VDD, VDD), so the current of each block
+can be measured on its own, and the bandgap output (VREF\_OUT) and the error-amplifier reference
+input (VREF\_IN) are separate pins, so an external reference can replace the bandgap.
+
+The device is fabricated in TSMC 180-nm CMOS (MUSE Semiconductor MPW) on a
+\SI{740}{\micro\metre}~$\times$~\SI{740}{\micro\metre} die. All measured data in this datasheet are
+from one device on the JAFWAK test board at room temperature, unless noted.
+
+\vspace{1ex}
+\centering
+\reportfig[\linewidth]{psrr}\\[-0.5ex]
+{\small PSRR at \I{OUT} = \SI{1}{mA}}
+\end{minipage}
+
+\vspace{1.5ex}
+\begin{center}
+\begin{circuitikz}[scale=0.92, transform shape, font=\footnotesize]
+  % chip body
+  \draw[thick, fill=band] (0,0) rectangle (4.6,6.2);
+  \node[font=\bfseries\small] at (2.3,6.6) {\partno};
+  % left: supply pins, all from VIN
+  \foreach \y/\name/\num in {5.6/VDD/{8,16,24--27,32}, 4.9/BGR\_VDD/{1,2}, 4.2/OTA\_VDD/{19,20},
+      3.5/EN\_VDD/{9,10}, 2.8/VMIRROR/{3}} {
+    \draw (-2.0,\y) -- (0,\y);
+    \node[anchor=west] at (0.1,\y) {\name};
+    \node[above, font=\tiny] at (-0.9,\y) {\num};
+    \fill (-2.0,\y) circle (1.6pt);
+  }
+  \draw (-2.0,2.8) -- (-2.0,5.6) -- (-5.4,5.6) node[left] {\V{IN}};
+  \node[left, font=\tiny] at (-5.4,5.25) {1.7 to 1.9 V};
+  \draw (-3.4,5.6) to[C, l_={\C{IN}}] (-3.4,4.0) node[ground]{};
+  \node[align=left, font=\tiny, anchor=north] at (-3.4,3.5) {100 nF at each\\supply pin};
+  \fill (-3.4,5.6) circle (1.6pt);
+  % left: analog enable
+  \draw (-2.8,1.6) node[left, align=right] {EN\\(0 or \V{IN})} -- (0,1.6);
+  \node[anchor=west] at (0.1,1.6) {EN\_AIN};
+  \node[above, font=\tiny] at (-0.9,1.6) {11};
+  % bottom: ground
+  \draw (2.3,0) -- (2.3,-0.5) node[ground]{};
+  \node[anchor=south] at (2.3,0.1) {VSS};
+  \node[right, font=\tiny] at (2.35,-0.25) {4--7,17,18,23,28,30};
+  % right: output
+  \draw (4.6,5.6) -- (9.6,5.6) node[right] {\V{OUT} = 1.2 V};
+  \node[anchor=east] at (4.5,5.6) {VOUT};
+  \node[above, font=\tiny] at (5.0,5.6) {21,22};
+  \draw (7.0,5.6) to[C, l={\C{OUT}, 10 \textmu F}] (7.0,4.2) node[ground]{};
+  \fill (7.0,5.6) circle (1.6pt);
+  \draw (8.9,5.6) to[R, l={Load, 1 to 20 mA}] (8.9,4.2) node[ground]{};
+  \fill (8.9,5.6) circle (1.6pt);
+  % right: reference, VREF_OUT joined to VREF_IN, filtered
+  \node[anchor=east] at (4.5,3.9) {VREF\_OUT};
+  \node[anchor=east] at (4.5,3.3) {VREF\_IN};
+  \node[above, font=\tiny] at (4.85,3.9) {31};
+  \node[below, font=\tiny] at (4.85,3.3) {29};
+  \draw (4.6,3.9) -- (5.3,3.9) -- (5.3,3.3) -- (4.6,3.3);
+  \draw (5.3,3.6) -- (6.3,3.6) to[C, l={\C{REF}, 1 nF}] (6.3,2.3) node[ground]{};
+  \fill (5.3,3.6) circle (1.6pt);
+  % right: the chip's own enable chain drives the regulator
+  \node[anchor=east] at (4.5,2.0) {EN\_OUT};
+  \node[anchor=east] at (4.5,1.5) {EN\_IN};
+  \node[anchor=east] at (4.5,1.0) {\nENOUT};
+  \node[anchor=east] at (4.5,0.5) {\nENIN};
+  \draw (4.6,2.0) -- (5.1,2.0) -- (5.1,1.5) -- (4.6,1.5);
+  \draw (4.6,1.0) -- (5.1,1.0) -- (5.1,0.5) -- (4.6,0.5);
+  \node[right, font=\tiny] at (5.15,1.75) {12 $\rightarrow$ 15};
+  \node[right, font=\tiny] at (5.15,0.75) {13 $\rightarrow$ 14};
+\end{circuitikz}
+
+\captionof{figure}{Typical application circuit. Every supply pin, VMIRROR included, connects to
+\V{IN}; the enable chain's outputs drive the regulator's enable inputs.}
+\label{fig:typapp}
+\end{center}
+
+\newpage
+%=================================================================================================
+\section{Pin Configuration and Functions}
+%=================================================================================================
+\begin{minipage}[c]{0.44\textwidth}
+\centering
+\begin{tikzpicture}[x=0.85mm, y=0.85mm, font=\scriptsize]
+  \draw[thick, fill=band] (0,0) rectangle (50,50);
+  \draw[dashed, gray] (12,12) rectangle (38,38);
+  \node[align=center, gray] at (25,25) {Exposed\\pad};
+  \fill (3.5,46.5) circle (0.9);
+  \node[align=center, font=\small\bfseries] at (25,44) {\partno};
+  \node[align=center] at (25,6) {QFN-32, top view};
+  % left side, pins 1-8, top to bottom
+  \foreach \n/\name in {1/BGR\_VDD, 2/BGR\_VDD, 3/VMIRROR, 4/VSS, 5/VSS, 6/VSS, 7/VSS, 8/VDD} {
+    \pgfmathsetmacro{\y}{42.5 - 5*(\n-1)}
+    \draw[fill=white] (-3.5,\y-1.3) rectangle (0,\y+1.3);
+    \node[anchor=west, font=\tiny] at (0.5,\y) {\n};
+    \node[anchor=east] at (-4.2,\y) {\name};
+  }
+  % bottom side, pins 9-16, left to right
+  \foreach \n/\name in {9/EN\_VDD, 10/EN\_VDD, 11/EN\_AIN, 12/EN\_OUT, 13/\nENOUT, 14/\nENIN, 15/EN\_IN, 16/VDD} {
+    \pgfmathsetmacro{\x}{7.5 + 5*(\n-9)}
+    \draw[fill=white] (\x-1.3,-3.5) rectangle (\x+1.3,0);
+    \node[anchor=south, font=\tiny] at (\x,0.5) {\n};
+    \node[anchor=east, rotate=90] at (\x,-4.2) {\name};
+  }
+  % right side, pins 17-24, bottom to top
+  \foreach \n/\name in {17/VSS, 18/VSS, 19/OTA\_VDD, 20/OTA\_VDD, 21/VOUT, 22/VOUT, 23/VSS, 24/VDD} {
+    \pgfmathsetmacro{\y}{7.5 + 5*(\n-17)}
+    \draw[fill=white] (50,\y-1.3) rectangle (53.5,\y+1.3);
+    \node[anchor=east, font=\tiny] at (49.5,\y) {\n};
+    \node[anchor=west] at (54.2,\y) {\name};
+  }
+  % top side, pins 25-32, right to left
+  \foreach \n/\name in {25/VDD, 26/VDD, 27/VDD, 28/VSS, 29/VREF\_IN, 30/VSS, 31/VREF\_OUT, 32/VDD} {
+    \pgfmathsetmacro{\x}{42.5 - 5*(\n-25)}
+    \draw[fill=white] (\x-1.3,50) rectangle (\x+1.3,53.5);
+    \node[anchor=north, font=\tiny] at (\x,49.5) {\n};
+    \node[anchor=west, rotate=90] at (\x,54.2) {\name};
+  }
+\end{tikzpicture}
+\captionof{figure}{Pin configuration, QFN-32 (\SI{7}{mm}~$\times$~\SI{7}{mm}, \SI{0.65}{mm} pitch), top view.}
+\label{fig:pinout}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.53\textwidth}
+\centering
+\includegraphics[width=0.78\linewidth]{chip_pinmap.png}
+\captionof{figure}{Die floorplan and pad map (\SI{740}{\micro\metre}~$\times$~\SI{740}{\micro\metre}),
+pads in the same order as the package pins.}
+\label{fig:padmap}
+\end{minipage}
+
+\vspace{1ex}
+\captionof{table}{Pin Functions}
+\label{tab:pins}
+\small
+\begin{tabularx}{\textwidth}{@{}l l c X@{}}
+\toprule
+\textbf{Name} & \textbf{Pin(s)} & \textbf{Type} & \textbf{Description} \\
+\midrule
+VDD & 8, 16, 24--27, 32 & P & Pass-device supply (the regulator's main input). Connect every pin to \V{IN}. \\
+BGR\_VDD & 1, 2 & P & Bandgap-reference supply. Connect to \V{IN}, or through an ammeter to measure the BGR current. \\
+OTA\_VDD & 19, 20 & P & Error-amplifier supply. Connect to \V{IN}, or through an ammeter. \\
+EN\_VDD & 9, 10 & P & Enable-chain supply. Connect to \V{IN}. \\
+VMIRROR & 3 & --- & Connect to VDD (\V{IN}) in normal operation\tbc. \\
+VSS & 4--7, 17, 18, 23, 28, 30 & G & Ground. Connect every pin to the ground plane. \\
+VOUT & 21, 22 & O & Regulated \SI{1.2}{V} output. Connect \C{OUT} = \SI{10}{\micro\farad} close to the pins. \\
+VREF\_OUT & 31 & AO & Bandgap reference output. Connect to VREF\_IN and to a \SI{1}{nF} filter capacitor. Loading it (a \SI{1}{M\ohm} scope probe) pulls \V{REF} and \V{OUT} down. \\
+VREF\_IN & 29 & AI & Error-amplifier reference input, through the on-chip noise resistor. Connect to VREF\_OUT, or drive with an external reference. \\
+EN\_AIN & 11 & AI & Analog enable input. High (above \V{T+}) enables, low (below \V{T$-$}) disables. Range 0 to \V{IN}. \\
+EN\_OUT & 12 & DO & Enable-chain output (true). Connect to EN\_IN to use the on-chip enable chain. \\
+\nENOUT & 13 & DO & Enable-chain output (inverted). Connect to \nENIN. \\
+\nENIN & 14 & DI & Regulator enable input (inverted). From \nENOUT, or from an external \SI{1.8}{V} logic source. \\
+EN\_IN & 15 & DI & Regulator enable input (true). From EN\_OUT, or from an external \SI{1.8}{V} logic source. \\
+EP & --- & --- & Exposed pad. Solder to the ground pour; its electrical connection is to be confirmed\tbc. \\
+\bottomrule
+\multicolumn{4}{@{}l}{\footnotesize P = power, G = ground, O = output, AI / AO = analog input / output, DI / DO = digital input / output.}
+\end{tabularx}
+\normalsize
+
+%=================================================================================================
+\section{Specifications}
+%=================================================================================================
+\subsection{Absolute Maximum Ratings}
+Stresses beyond these may damage the device. The process limits of the device have not been
+characterized; the values below are the limits used during bring-up.
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}X c c l@{}}
+\toprule
+\textbf{Parameter} & \textbf{Min} & \textbf{Max} & \textbf{Unit} \\
+\midrule
+Supply voltage, VDD, BGR\_VDD, OTA\_VDD, EN\_VDD, VMIRROR (bench limit\textsuperscript{1}) & --- & 1.9 & V \\
+Voltage on EN\_AIN, EN\_IN, \nENIN, VREF\_IN & 0 & \V{IN} & V \\
+Output current (bench limit\textsuperscript{1}) & --- & 21 & mA \\
+\bottomrule
+\multicolumn{4}{@{}l}{\footnotesize \textsuperscript{1}The \texttt{ldo-bench} safety limits for this board (\texttt{dut.vin\_max}, \texttt{dut.i\_max}), not a characterized rating.}
+\end{tabularx}
+\end{center}
+
+\subsection{Recommended Operating Conditions}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}X c c c l@{}}
+\toprule
+\textbf{Parameter} & \textbf{Min} & \textbf{Nom} & \textbf{Max} & \textbf{Unit} \\
+\midrule
+Input voltage \V{IN} (all supply pins) & 1.7 & 1.8 & 1.9 & V \\
+Output current \I{OUT} & 1 & --- & 20 & mA \\
+Enable input voltage, EN\_AIN & 0 & --- & \V{IN} & V \\
+Output capacitor \C{OUT}\textsuperscript{1} & --- & 10 & --- & \si{\micro\farad} \\
+Reference filter capacitor \C{REF}, on VREF\_OUT and VREF\_IN & --- & 1 & --- & nF \\
+Input decoupling, per supply pin & --- & 100 & --- & nF \\
+Ambient temperature (characterized range\textsuperscript{2}) & 13 & 25 & 60 & \si{\celsius} \\
+\bottomrule
+\multicolumn{5}{@{}l}{\footnotesize \textsuperscript{1}The only value characterized. With \SI{0.1}{nF} the output was observed to be unstable.} \\
+\multicolumn{5}{@{}l}{\footnotesize \textsuperscript{2}Board temperature beside the package (TMP235), not the die temperature.}
+\end{tabularx}
+\end{center}
+
+\subsection{Thermal Information}
+Not characterized. At the maximum load and input (\SI{20}{mA}, \SI{1.9}{V}) the regulator
+dissipates about \SI{14}{mW}, so self-heating is small.
+
+%=================================================================================================
+\subsection{Electrical Characteristics}
+%=================================================================================================
+\V{IN} = \SI{1.8}{V}, \C{OUT} = \SI{10}{\micro\farad}, \C{REF} = \SI{1}{nF}, room temperature, unless
+noted. Measured on one device on the JAFWAK board; each value is worked out by the rule in
+\texttt{report/README.md}.
+
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.1in} >{\raggedright\arraybackslash}p{3.4in} c c@{}}
+\toprule
+\textbf{Parameter} & \textbf{Test conditions} & \textbf{Measured} & \textbf{Unit} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Parameter} & \textbf{Test conditions} & \textbf{Measured} & \textbf{Unit} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\grouprow{Input and output}
+Input voltage range & Regulating within \SI{1}{\percent} & 1.7--1.9 & V \\
+Output voltage \V{OUT} & \I{OUT} = \SI{4.6}{mA}, enabled & 1.196 & V \\
+Output current range & & 1.0--19.9 & mA \\
+Dropout voltage\textsuperscript{a} & \I{OUT} = \SI{1}{mA} & 409 & mV \\
+ & \I{OUT} = \SI{20}{mA} & 473 & mV \\
+\grouprow{DC regulation}
+Line regulation\textsuperscript{b} & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{1}{mA} & 9.38 & mV \\
+ & \V{IN} = \SIrange{1.7}{1.9}{V}, \I{OUT} = \SI{20}{mA} & 9.84 & mV \\
+Line-regulation slope & \I{OUT} = \SI{1}{mA}, fit over \SIrange{1.7}{1.9}{V} & 46.9 & mV/V \\
+ & \I{OUT} = \SI{20}{mA}, fit over \SIrange{1.7}{1.9}{V} & 49.2 & mV/V \\
+Load regulation & \I{OUT} = \SIrange{1.0}{19.9}{mA}, \V{OUT} change & $-$4.13 & mV \\
+Output resistance & \I{OUT} = \SIrange{1.0}{19.9}{mA} & 0.219 & \si{\ohm} \\
+\grouprow{Supply current}
+Quiescent current \I{Q} & Enabled, total input, \I{OUT} $\approx$ \SI{1.2}{\micro\ampere}\textsuperscript{c} & 33.6 & \si{\micro\ampere} \\
+ & BGR\_VDD only & 12.2 & \si{\micro\ampere} \\
+ & OTA\_VDD only & 18.3 & \si{\micro\ampere} \\
+Shutdown current \I{SHDN} & Disabled, total input & 1.91 & \si{\micro\ampere} \\
+ & BGR\_VDD only & $<$0.04 & \si{\micro\ampere} \\
+ & OTA\_VDD only & $<$0.09 & \si{\micro\ampere} \\
+\grouprow{Transient response}
+Load transient & \I{OUT} = \SIrange{1}{20}{mA} step: drop & $-$6.92 & mV \\
+ & \I{OUT} = \SIrange{20}{1}{mA} step: overshoot & 6.31 & mV \\
+Line transient & \V{IN} = \SIrange{1.75}{1.85}{V} step, \I{OUT} = \SI{18.3}{mA}: overshoot & 4.69 & mV \\
+ & \V{IN} = \SIrange{1.85}{1.75}{V} step, \I{OUT} = \SI{18.3}{mA}: drop & $-$4.65 & mV \\
+\grouprow{Power-supply rejection}
+PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 26.8 & dB \\
+ & $f$ = \SI{1}{kHz} & 35.4 & dB \\
+ & $f$ = \SI{10}{kHz} & 53.9 & dB \\
+ & $f$ = \SI{100}{kHz} & 59.0 & dB \\
+ & $f$ = \SI{1}{MHz} & 3.8\textsuperscript{d} & dB \\
+\grouprow{Enable and start-up}
+Start-up delay & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 0.28 & ms \\
+Start-up time & EN to \SI{99}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 2.25 & ms \\
+Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 5.30 & ms \\
+Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{e} & 29.2 & mA \\
+EN\_AIN threshold, rising \V{T+} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 844.3 & mV \\
+EN\_AIN threshold, falling \V{T$-$} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 832.4 & mV \\
+EN\_AIN hysteresis & \V{T+} $-$ \V{T$-$} & 11.9 & mV \\
+EN\_OUT chatter & Extra EN\_OUT edges per switch & 0.0\textsuperscript{f} & --- \\
+\grouprow{Reference and temperature (\SIrange{13}{60}{\celsius}, board temperature)}
+\V{REF} span & Measured at VREF\_OUT (\SI{10}{G\ohm} DMM) & 1.62 & mV \\
+\V{REF} drift & Box method & 29 & ppm/\si{\celsius} \\
+\V{OUT} span & \I{OUT} $\approx$ \SI{1.2}{\micro\ampere} (AD2 on VOUT) & 1.42 & mV \\
+\V{OUT} drift & Box method & 25 & ppm/\si{\celsius} \\
+\end{longtable}
+\normalsize
+
+{\footnotesize
+\textsuperscript{a}\V{IN} $-$ \V{OUT} at the first \V{IN}, going down from \SI{1.8}{V}, where \V{OUT} is
+\SI{1}{\percent} below its value at \SI{1.8}{V}.
+\textsuperscript{b}Slope of the least-squares fit over \SIrange{1.7}{1.9}{V} $\times$ \SI{0.2}{V}.
+\textsuperscript{c}The AD2 scope's \SI{1}{M\ohm} input on VOUT.
+\textsuperscript{d}Not trusted: above \SI{200}{kHz} the spectrum-analyzer path is outside its valid range.
+\textsuperscript{e}Includes the \SI{4.6}{mA} load. Measured with the 54621A across the \SI{0.1}{\ohm}
+input sense resistor, an 8-bit reading (\SI{6.25}{mA} per count; \SI{25}{mA} is the smallest change it resolves).
+\textsuperscript{f}None seen at the AD2's \SI{2}{MS/s}.
+\par}
+
+%=================================================================================================
+\section{Typical Characteristics}
+%=================================================================================================
+Measured on the JAFWAK board, \V{IN} = \SI{1.8}{V}, \C{OUT} = \SI{10}{\micro\farad}, room
+temperature, unless noted.
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{load_reg}
+\caption{Load regulation. \V{OUT} measured on the multimeter at the output pin, before the sense resistor.}
+\label{fig:loadreg}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{line_reg_1mA}\\[1ex]
+\reportfig{line_reg_20mA}
+\caption{Line regulation and dropout at \I{OUT} = \SI{1}{mA} (top) and \SI{20}{mA} (bottom): the full
+sweep (a) and the \SIrange{1.7}{1.9}{V} operating range (b).}
+\label{fig:linereg}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig[0.82\textwidth]{load_tran}
+\caption{Load transient, \SIrange{1}{20}{mA} and back, with zooms on the first microseconds.
+Measured: 64 averaged captures.}
+\label{fig:loadtran}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig[0.82\textwidth]{line_tran}
+\caption{Line transient, \V{IN} stepped between \SI{1.75}{V} and \SI{1.85}{V} at \I{OUT} = \SI{18.3}{mA}.
+Measured: 16 averaged captures.}
+\label{fig:linetran}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{psrr}
+\caption{Power-supply rejection, \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple. Hollow points are lower
+bounds (output ripple at the meter's floor); points above \SI{200}{kHz} are not trusted.}
+\label{fig:psrr}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{iq}
+\caption{Supply current against \V{IN}, (a) enabled and (b) disabled: total input current and the
+BGR\_VDD and OTA\_VDD pins. Hollow points are upper bounds (below the meter's floor).}
+\label{fig:iq}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig[0.82\textwidth]{enable}
+\caption{Start-up (top) and shutdown (bottom) on the enable edges, \I{OUT} = \SI{4.6}{mA}. Measured: 8
+averaged captures.}
+\label{fig:enable}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig[0.82\textwidth]{enable_iin}
+\caption{Input current on the enable edges (start-up inrush), \I{OUT} = \SI{4.6}{mA}. Measured with an
+8-bit scope across the \SI{0.1}{\ohm} input sense resistor (\SI{6.25}{mA} per count).}
+\label{fig:inrush}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig[0.82\textwidth]{en_sine}
+\caption{Enable comparator under a \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN: (a) one input cycle;
+(b) EN\_OUT against EN\_AIN near the thresholds.}
+\label{fig:ensine}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{temp}
+\caption{Bandgap reference \V{REF} against temperature, \SIrange{13}{60}{\celsius}. \V{REF} on the multimeter at VREF\_OUT; temperature from the TMP235 beside the package.}
+\label{fig:tempvref}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\reportfig{temp_vout}
+\caption{Output voltage \V{OUT} against temperature, from the same runs as Fig.~\ref{fig:tempvref}.
+\V{OUT} on the AD2 (lower resolution than the multimeter used for \V{REF}).}
+\label{fig:tempvout}
+\end{figure}
+
+\clearpage
+%=================================================================================================
+\section{Detailed Description}
+%=================================================================================================
+\subsection{Overview}
+Fig.~\ref{fig:block} shows the architecture. The bandgap reference, started by a dedicated start-up
+circuit, produces a reference near \SI{1.2}{V}. It passes through an on-chip series resistor and the
+external \C{REF} filter, which lower its noise, to the error amplifier. Because the reference is
+already at the output voltage, the output connects straight back to the amplifier (unity gain) and no
+divider is needed. The external output capacitor sets the dominant pole of the loop.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.62\textwidth]{chip_block.png}
+\caption{Functional block diagram. The enable block gates the bandgap and the error amplifier, and the
+current-limit clamp acts on the pass-device gate.}
+\label{fig:block}
+\end{figure}
+
+\subsection{Enable}
+EN\_AIN is an analog input to an inverter-based enable chain. Its thresholds are \SI{844.3}{mV} rising
+and \SI{832.4}{mV} falling (measured), so a slow or noisy enable signal does not toggle the regulator.
+The chain's complementary outputs, EN\_OUT and \nENOUT, are pins. The regulator itself is controlled
+by EN\_IN and \nENIN: connect them to EN\_OUT and \nENOUT to use the chain, or drive them from an
+external \SI{1.8}{V} logic source to bypass it. When disabled, the bandgap, the error amplifier, and
+the pass device are off, and the device draws \SI{1.91}{\micro\ampere}.
+
+\subsection{Inrush Current Clamp}
+When the regulator is enabled, the output capacitor charges from \SI{0}{V}. A clamp on the
+pass-device gate limits the current drawn from the input during this time: the measured peak is
+\SI{29.2}{mA} with a \SI{4.6}{mA} load (Fig.~\ref{fig:inrush}). With \C{OUT} = \SI{10}{\micro\farad} the output reaches \SI{99}{\percent} of
+its final value \SI{2.25}{ms} after the enable edge.
+
+\subsection{Split Supplies and External Reference}
+The bandgap (BGR\_VDD), the error amplifier (OTA\_VDD), the enable chain (EN\_VDD), and the pass device
+(VDD) have separate supply pins, so an ammeter in series with one pin measures that block alone
+(Fig.~\ref{fig:iq}). In normal operation all of them connect to \V{IN}. Leaving VREF\_OUT unconnected
+from VREF\_IN lets an external reference drive the error amplifier, so the bandgap and the regulator
+loop can be tested separately.
+
+%=================================================================================================
+\section{Application and Implementation}
+%=================================================================================================
+\subsection{Typical Application}
+Fig.~\ref{fig:typapp} shows the standard connection. Choose the components as follows:
+\begin{itemize}
+  \item \textbf{Output capacitor:} \SI{10}{\micro\farad}, placed close to the VOUT pins. This is the
+        only value characterized. A \SI{0.1}{nF} capacitor was observed to
+        leave the output unstable.
+  \item \textbf{Reference filter:} \SI{1}{nF} on VREF\_OUT and VREF\_IN, joined together. Do not load
+        the reference: a \SI{1}{M\ohm} probe on it pulls \V{REF} and \V{OUT} down. Measure it with a
+        high-impedance (\SI{10}{G\ohm}) meter.
+  \item \textbf{Input decoupling:} \SI{100}{nF} at each supply pin group, and bulk capacitance at the
+        input connector.
+  \item \textbf{Enable:} tie EN\_AIN to \V{IN} for an always-on regulator, or drive it with a signal
+        between \SI{0}{V} and \V{IN}.
+\end{itemize}
+
+\subsection{Layout Guidelines}
+\begin{itemize}
+  \item Connect every VSS pin to a solid ground plane directly under the package, and every VDD pin to
+        the input. Check each package pin's net before fabrication: on the first board one VSS pin
+        was tied to VDD.
+  \item Keep the VOUT path from the pins to \C{OUT} and the load short and wide; the output resistance
+        measured at the board (\SI{0.22}{\ohm}) includes the bond wires, package, and trace.
+  \item Sense \V{OUT} with a Kelvin connection at the output pin for accurate regulation measurements.
+  \item Place each supply pin's decoupling capacitor next to its pins.
+\end{itemize}
+
+%=================================================================================================
+\section{Package Information}
+%=================================================================================================
+\begin{minipage}[c]{0.58\textwidth}
+\begin{itemize}
+  \item Package: 32-pin QFN, \SI{7}{mm}~$\times$~\SI{7}{mm} body, \SI{0.65}{mm} pin pitch.
+  \item Exposed pad: \SI{5.4}{mm}~$\times$~\SI{5.4}{mm} (board footprint
+        \texttt{QFN-32-1EP\_7x7mm\_P0.65mm\_EP5.4x5.4mm\_ThermalVias}).
+  \item Die: \SI{740}{\micro\metre}~$\times$~\SI{740}{\micro\metre}, TSMC 180-nm CMOS, MUSE
+        Semiconductor multi-project wafer.
+  \item Several pads are bonded for each supply and for ground, to lower the resistance and the
+        bond-wire inductance.
+\end{itemize}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.38\textwidth}
+\centering
+\includegraphics[width=0.85\linewidth]{die_image.jpeg}
+\captionof{figure}{Micrograph of the die.}
+\label{fig:die}
+\end{minipage}
+
+%=================================================================================================
+\section{Not Yet Characterized}
+%=================================================================================================
+These items are open; the pin table marks the unconfirmed ones \tbc.
+\begin{itemize}
+  \item \textbf{Phase margin}: not measured directly; neither load-step edge rings
+        (Fig.~\ref{fig:loadtran}).
+  \item \textbf{PSRR at full load} (\SI{20}{mA}): the input buffer's headroom left no room for the
+        ripple below the \SI{1.9}{V} limit.
+  \item \textbf{Dropout against load current}: dropout is measured only at \SI{1}{mA} and \SI{20}{mA}.
+  \item \textbf{VDD-pin current}, enabled and disabled, to locate the shutdown current.
+  \item \textbf{Output noise}: not measured.
+  \item \textbf{Start-up with other output capacitors}, and \textbf{PSRR above \SI{200}{kHz}} on a
+        trusted instrument.
+  \item \textbf{VMIRROR} function and the \textbf{exposed-pad} connection: to be confirmed.
+  \item \textbf{Absolute maximum ratings} and \textbf{thermal resistance} of the process and package.
+\end{itemize}
+
+\section{Revision History}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}l l X@{}}
+\toprule
+\textbf{Revision} & \textbf{Date} & \textbf{Changes} \\
+\midrule
+0.1 & December 2026 & Initial draft. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}
