@@ -353,7 +353,7 @@ dissipates about \SI{14}{mW}, so self-heating is small.
 \subsection{Electrical Characteristics}
 %=================================================================================================
 \V{IN} = \SI{1.8}{V}, \C{OUT} = \SI{10}{\micro\farad}, \C{REF} = \SI{1}{nF}, room temperature, unless
-noted. Measured on one device on the JAFWAK test board. The simulated column is the extracted (PEX)
+noted. Measured on one device. The simulated column is the extracted (PEX)
 layout at the typical corner, under the same conditions; --- where no simulated value exists.
 
 \small
@@ -401,16 +401,15 @@ PSRR & \I{OUT} = \SI{1}{mA}, \SI{50}{mV} ripple, $f$ = \SI{100}{Hz} & 27.7 & 26.
  & $f$ = \SI{1}{kHz} & 41.0 & 35.4 & dB \\
  & $f$ = \SI{10}{kHz} & 54.4 & 53.9 & dB \\
  & $f$ = \SI{100}{kHz} & 51.2 & 59.0 & dB \\
- & $f$ = \SI{1}{MHz} & 49.6 & 3.8\textsuperscript{d} & dB \\
 \grouprow{Enable and start-up}
 Start-up delay & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 2.32 & 0.28 & ms \\
 Start-up time & EN to \SI{99}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA} & 6.00 & 2.25 & ms \\
 Shutdown time & EN to \SI{10}{\percent} \V{OUT}, \I{OUT} = \SI{4.6}{mA}, load discharges \C{OUT} & 4.99 & 5.30 & ms \\
-Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{e} & --- & 29.2 & mA \\
+Inrush current, peak & Input current after EN rises, \I{OUT} = \SI{4.6}{mA}\textsuperscript{d} & --- & 29.2 & mA \\
 EN\_AIN threshold, rising \V{T+} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 794.6 & 844.3 & mV \\
 EN\_AIN threshold, falling \V{T$-$} & \SI{1}{kHz}, 0 to \SI{1.8}{V} sine on EN\_AIN & 794.1 & 832.4 & mV \\
 EN\_AIN hysteresis & \V{T+} $-$ \V{T$-$} & 0.6 & 11.9 & mV \\
-EN\_OUT chatter & Extra EN\_OUT edges per switch & 14.0 & 0.0\textsuperscript{f} & --- \\
+EN\_OUT chatter & Extra EN\_OUT edges per switch & 14.0 & 0.0\textsuperscript{e} & --- \\
 \grouprow{Reference and temperature (\SIrange{13}{60}{\celsius}, board temperature)}
 \V{REF} span & Measured at VREF\_OUT (\SI{10}{G\ohm} DMM) & 3.67 & 1.62 & mV \\
 \V{REF} drift & Box method & 65 & 29 & ppm/\si{\celsius} \\
@@ -425,11 +424,10 @@ EN\_OUT chatter & Extra EN\_OUT edges per switch & 14.0 & 0.0\textsuperscript{f}
 \SI{1}{\percent} below its value at \SI{1.8}{V}.
 \textsuperscript{b}Slope of the least-squares fit over \SIrange{1.7}{1.9}{V} $\times$ \SI{0.2}{V}.
 \textsuperscript{c}The \SI{1}{M\ohm} input of the oscilloscope on VOUT.
-\textsuperscript{d}Not trusted: above \SI{200}{kHz} the spectrum-analyzer path is outside its valid range.
-\textsuperscript{e}Includes the \SI{4.6}{mA} load. Measured with an 8-bit oscilloscope across the \SI{0.1}{\ohm}
+\textsuperscript{d}Includes the \SI{4.6}{mA} load. Measured with an 8-bit oscilloscope across the \SI{0.1}{\ohm}
 input sense resistor (about \SI{6.25}{mA} per count); a change in the steady level of less than four counts
 (\SI{25}{mA}) is reported only as a bound, but a peak above that is resolved.
-\textsuperscript{f}None seen at \SI{2}{MS/s} sampling.
+\textsuperscript{e}None seen at \SI{2}{MS/s} sampling.
 \par}
 
 %=================================================================================================
